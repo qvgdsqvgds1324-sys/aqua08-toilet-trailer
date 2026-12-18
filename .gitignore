@@ -1,0 +1,21 @@
+# Local tool environments (recreated by uv / pnpm)
+.venv/
+web/node_modules/
+
+# Working files, test captures and temporary packages
+_review/
+_package*/
+*.log
+
+# Python / OS caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local environment files
+.env
+.env.*
+!.env.example

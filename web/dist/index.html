@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f0ebdf" />
+    <meta
+      name="description"
+      content="AQUA 08 — интерактивная 3D-модель туалетного прицепа ТП-4208 на восемь кабин. Вращайте, приближайте и рассматривайте детали."
+    />
+    <title>AQUA 08 — мобильный комфорт в движении</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230b5b60'/%3E%3Cpath d='M32 12c8 12 15 20 15 29a15 15 0 0 1-30 0c0-9 7-17 15-29z' fill='%23e9e2d2'/%3E%3Cpath d='M23 40c4 5 11 6 17 1' fill='none' stroke='%23c7a361' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E"
+    />
+    <script type="module" crossorigin src="./assets/index-DOFYhQsO.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-7-LV0QXD.css">
+  </head>
+  <body>
+    <div id="app">
+      <header class="site-header">
+        <a class="brand" href="#" aria-label="AQUA 08 — на главную">
+          <svg class="brand__mark" viewBox="0 0 36 36" aria-hidden="true">
+            <circle cx="18" cy="18" r="17" fill="none" stroke="currentColor" stroke-width="1.2" />
+            <path d="M18 7.3c4.2 6.2 7.7 10.3 7.7 15a7.7 7.7 0 0 1-15.4 0c0-4.7 3.5-8.8 7.7-15Z" fill="none" stroke="currentColor" stroke-width="1.45" />
+            <path d="M13.4 22.7c2.4 2.7 6 3 8.9.8" fill="none" stroke="var(--gold)" stroke-width="1.6" stroke-linecap="round" />
+          </svg>
+          <span class="brand__word">AQUA <i>08</i></span>
+        </a>
+        <div class="header-note">
+          <span class="header-note__dot"></span>
+          <span>Интерактивный концепт</span>
+          <span class="header-note__sep"></span>
+          <span>ТП-4208</span>
+        </div>
+      </header>
+
+      <main>
+        <section class="hero" aria-labelledby="hero-title">
+          <div class="hero__copy">
+            <p class="eyebrow"><span></span>Мобильная санитария нового поколения</p>
+            <h1 id="hero-title">Чистота<br /><em>в движении.</em></h1>
+            <p class="lead">
+              <strong>AQUA 08</strong> — туалетный прицеп на восемь приватных кабин в габарите кузова 4 × 2 метра.
+              Посмотрите на него со всех сторон: модель можно вращать и приближать.
+            </p>
+
+            <div class="hero__actions">
+              <button class="btn btn--primary" id="btn-spin" type="button" aria-pressed="true">
+                <svg class="icon icon--spin" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M20 12a8 8 0 1 1-2.35-5.65" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+                  <path d="M19.5 3.8v4.1h-4.1" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+                  <circle cx="12" cy="12" r="2.1" fill="currentColor"/>
+                </svg>
+                <span id="btn-spin-label">Автообзор включён</span>
+              </button>
+              <button class="btn btn--ghost" id="btn-reset" type="button">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M4.8 9.2A8 8 0 1 1 4 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                  <path d="M4.9 4.8v4.5h4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                <span>Исходный ракурс</span>
+              </button>
+            </div>
+
+            <dl class="stats" aria-label="Ключевые характеристики">
+              <div>
+                <dt>кабин</dt>
+                <dd>8</dd>
+              </div>
+              <div>
+                <dt>габарит кузова</dt>
+                <dd>4 × 2 <small>м</small></dd>
+              </div>
+              <div>
+                <dt>вода / стоки</dt>
+                <dd>250 / 400 <small>л</small></dd>
+              </div>
+            </dl>
+          </div>
+
+          <div class="stage" id="stage">
+            <span class="stage__num" aria-hidden="true">08</span>
+            <span class="stage__halo" aria-hidden="true"></span>
+            <span class="stage__orbit" aria-hidden="true"></span>
+            <canvas
+              id="model-canvas"
+              tabindex="0"
+              aria-label="Интерактивная трёхмерная модель туалетного прицепа AQUA 08. Потяните мышью, чтобы вращать; колесо мыши — масштаб."
+            ></canvas>
+
+            <div class="hotspots" id="hotspots" aria-label="Особенности модели">
+              <button class="hotspot" type="button" data-spot="cabins" data-view="hero" aria-label="Восемь отдельных кабин">
+                <span class="hotspot__pulse"></span><span class="hotspot__dot"></span>
+                <span class="hotspot__label"><small>Приватность</small><b>8 отдельных кабин</b></span>
+              </button>
+              <button class="hotspot" type="button" data-spot="wheels" data-view="hero" aria-label="Ходовая часть: тандем и литые диски">
+                <span class="hotspot__pulse"></span><span class="hotspot__dot"></span>
+                <span class="hotspot__label"><small>Ходовая часть</small><b>Тандем · литые диски</b></span>
+              </button>
+              <button class="hotspot hotspot--left" type="button" data-spot="badge" data-view="front" aria-label="Фирменная табличка AQUA 08">
+                <span class="hotspot__pulse"></span><span class="hotspot__dot"></span>
+                <span class="hotspot__label"><small>Деталь</small><b>Эмаль и шампанское золото</b></span>
+              </button>
+            </div>
+
+            <div class="viewer-ui" aria-label="Управление 3D-просмотром">
+              <div class="segmented" role="group" aria-label="Ракурс">
+                <button class="is-active" type="button" data-view="hero">Обзор</button>
+                <button type="button" data-view="front">Фасад</button>
+                <button type="button" data-view="rear">Корма</button>
+              </div>
+              <button class="viewer-ui__spin" id="btn-spin-small" type="button" aria-pressed="true" aria-label="Автообзор">
+                <svg class="icon icon--spin" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M20 12a8 8 0 1 1-2.35-5.65" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+                  <path d="M19.5 3.8v4.1h-4.1" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+                  <circle cx="12" cy="12" r="2.1" fill="currentColor"/>
+                </svg>
+                <span>360°</span>
+              </button>
+            </div>
+
+            <p class="hint" aria-hidden="true">
+              <svg viewBox="0 0 24 24" class="icon"><path d="M8 10V7a2 2 0 0 1 3.7-1l.6 1.1V6.2A2 2 0 0 1 16 6v5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M8 10V8.5a1.5 1.5 0 0 0-3 0V14c0 4 2.8 7 7 7h1.4c3.7 0 6.6-2.8 6.6-6.6V11a1.7 1.7 0 0 0-3.4 0" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+              Потяните, чтобы вращать <span>·</span> колесо — масштаб
+            </p>
+
+            <div class="loader" id="loader" role="status" aria-live="polite">
+              <div class="loader__inner">
+                <span class="loader__eyebrow">AQUA 08</span>
+                <span class="loader__ring"><i></i></span>
+                <span class="loader__text" id="loader-text">Собираем детали</span>
+                <span class="loader__bar"><i id="loader-progress"></i></span>
+              </div>
+            </div>
+
+            <div class="webgl-fallback" id="webgl-fallback" hidden>
+              <img src="./media/aqua08-poster.webp" alt="Внешний вид туалетного прицепа AQUA 08" />
+              <p>Для интерактивного просмотра включите WebGL. Ниже — статичное изображение модели.</p>
+            </div>
+          </div>
+
+          <footer class="site-footer">
+            <span>Концепт-визуализация · ТП-4208</span>
+            <span class="site-footer__note">Не является рабочей документацией</span>
+          </footer>
+        </section>
+      </main>
+    </div>
+    <noscript>
+      <div style="padding:24px;text-align:center;font-family:Arial,sans-serif">
+        <img src="./media/aqua08-poster.webp" alt="Туалетный прицеп AQUA 08" style="max-width:100%;height:auto;border-radius:24px" />
+        <p>Для интерактивного 3D-просмотра включите JavaScript.</p>
+      </div>
+    </noscript>
+  </body>
+</html>

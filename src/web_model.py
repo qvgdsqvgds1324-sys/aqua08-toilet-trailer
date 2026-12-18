@@ -1,0 +1,479 @@
+"""AQUA 08 — premium website visualisation of the TP-4208 trailer.
+
+This is an artistic exterior model derived from the technical proposal, not a fabrication solid.
+It replaces the sharp conceptual CAD blocks with bevelled GRP surfaces, PBR materials, alloy wheels,
+door jewellery and a few restrained brand details.  Only the exterior presentation model is exported
+to GLB; render-stage objects are never included.
+
+Run:  cad run src/web_model.py
+Output: assets/aqua08_raw.glb (the unoptimised master; web/package.json optimises it into the site bundle)
+        plus an optional .blend under _review if --blend is passed
+"""
+from __future__ import annotations
+
+import math
+import sys
+from pathlib import Path
+
+import bpy
+from mathutils import Matrix, Vector
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / 'assets' / 'aqua08_raw.glb'
+OUT.parent.mkdir(parents=True, exist_ok=True)
+
+FONT_DIR = Path('C:/Windows/Fonts')
+F_SEGOE_SB = FONT_DIR / 'seguisb.ttf'
+F_SEGOE_B = FONT_DIR / 'segoeuib.ttf'
+F_SEGOE_L = FONT_DIR / 'segoeuil.ttf'
+
+# Start from an empty file every time.
+bpy.ops.wm.read_factory_settings(use_empty=True)
+scene = bpy.context.scene
+scene.unit_settings.system = 'METRIC'
+scene.unit_settings.scale_length = 1.0
+MODEL_OBJS: list = []
+FONT_CACHE: dict[str, object] = {}
+
+
+# ---------------------------------------------------------------------------- colour and materials
+def srgb_to_linear(c: float) -> float:
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
+def linear_rgb(hexcol: str) -> tuple[float, float, float]:
+    h = hexcol.lstrip('#')
+    return tuple(srgb_to_linear(int(h[i:i + 2], 16) / 255.0) for i in (0, 2, 4))
+
+
+def make_mat(name, hexcol, *, metallic=0.0, rough=0.4, coat=0.0, coat_rough=0.08,
+             emission_hex=None, emission=0.0, specular=0.5, ior=1.45, sheen=0.0) -> bpy.types.Material:
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    bsdf = mat.node_tree.nodes.get('Principled BSDF')
+    rgb = linear_rgb(hexcol)
+    bsdf.inputs['Base Color'].default_value = (*rgb, 1.0)
+    bsdf.inputs['Metallic'].default_value = metallic
+    bsdf.inputs['Roughness'].default_value = rough
+    bsdf.inputs['IOR'].default_value = ior
+    bsdf.inputs['Specular IOR Level'].default_value = specular
+    bsdf.inputs['Coat Weight'].default_value = coat
+    bsdf.inputs['Coat Roughness'].default_value = coat_rough
+    bsdf.inputs['Sheen Weight'].default_value = sheen
+    if emission_hex is not None:
+        bsdf.inputs['Emission Color'].default_value = (*linear_rgb(emission_hex), 1.0)
+        bsdf.inputs['Emission Strength'].default_value = emission
+    mat.diffuse_color = (*rgb, 1.0)
+    mat.metallic = metallic
+    mat.roughness = rough
+    return mat
+
+
+# Refined warm-mineral / deep-petrol / champagne palette.
+M_PEARL = make_mat('PW01_Pearl_Ivory', '#E9E2D2', metallic=0.06, rough=0.27, coat=0.42, coat_rough=0.12)
+M_TEAL = make_mat('PW02_Petrol_Enamel', '#0B5B60', metallic=0.16, rough=0.24, coat=0.52, coat_rough=0.09)
+M_TEAL_PANEL = make_mat('PW03_Petrol_Satin', '#137579', metallic=0.13, rough=0.30, coat=0.38, coat_rough=0.12)
+M_ROOF = make_mat('PW04_Obsidian_Teal', '#142E33', metallic=0.28, rough=0.19, coat=0.50, coat_rough=0.07)
+M_GASKET = make_mat('PW05_Graphite_Gasket', '#152529', metallic=0.15, rough=0.38, coat=0.12, coat_rough=0.2)
+M_BRASS = make_mat('PW06_Champagne_Brass', '#C7A361', metallic=0.82, rough=0.23, coat=0.24, coat_rough=0.11)
+M_BRASS_SATIN = make_mat('PW07_Satin_Champagne', '#BFA46D', metallic=0.68, rough=0.32, coat=0.1)
+M_STEEL = make_mat('PW08_Brushed_Titanium', '#BCC6C8', metallic=0.88, rough=0.25, coat=0.18, coat_rough=0.1)
+M_CHASSIS = make_mat('PW09_Powdercoat_Graphite', '#22353B', metallic=0.48, rough=0.36, coat=0.16, coat_rough=0.16)
+M_RUBBER = make_mat('PW10_Rubber', '#14191C', metallic=0.0, rough=0.78, specular=0.28)
+M_RUBBER_DETAIL = make_mat('PW11_Rubber_Sidewall', '#22292C', metallic=0.0, rough=0.63, specular=0.32)
+M_ALLOY = make_mat('PW12_Diamond_Cut_Alloy', '#D4D7D4', metallic=0.88, rough=0.19, coat=0.35, coat_rough=0.08)
+M_ALLOY_DARK = make_mat('PW13_Alloy_Dark_Barrel', '#33464C', metallic=0.68, rough=0.31, coat=0.18)
+M_IVORY_TEXT = make_mat('PW14_Ivory_Lettering', '#FFF5DD', metallic=0.12, rough=0.3, coat=0.15,
+                         emission_hex='#FFEAC4', emission=0.12)
+M_TEAL_TEXT = make_mat('PW15_Petrol_Lettering', '#0A4C52', metallic=0.12, rough=0.32, coat=0.15)
+M_GLASS = make_mat('PW16_Tinted_Glass', '#0A343B', metallic=0.22, rough=0.08, coat=0.8, coat_rough=0.04, ior=1.52)
+M_RED = make_mat('PW17_Ruby_Tail_Lamp', '#9C1A13', metallic=0.15, rough=0.2, coat=0.5,
+                  emission_hex='#FF2C1C', emission=2.2)
+M_AMBER = make_mat('PW18_Amber_Indicator', '#E3A13A', metallic=0.1, rough=0.25, coat=0.45,
+                    emission_hex='#FFAA3D', emission=0.75)
+M_MINT = make_mat('PW19_Mint_Status', '#71D9C2', metallic=0.05, rough=0.22, coat=0.5,
+                   emission_hex='#62FFE0', emission=1.35)
+M_DISPLAY = make_mat('PW20_Smoked_Display', '#07161A', metallic=0.18, rough=0.09, coat=0.8, emission_hex='#0C6F69', emission=0.18)
+M_MINT_DIGITS = make_mat('PW21_Display_Mint', '#8DF4D9', metallic=0.0, rough=0.3, emission_hex='#7CFFE2', emission=1.8)
+M_REFLECTOR = make_mat('PW22_Ruby_Reflector', '#9B1514', metallic=0.18, rough=0.18, coat=0.55)
+
+
+# ---------------------------------------------------------------------------- geometry helpers
+def _finish(obj, material, *, smooth=True, weighted=False, name=None):
+    if name:
+        obj.name = name
+    obj.data.materials.append(material)
+    if smooth:
+        for p in obj.data.polygons:
+            p.use_smooth = True
+    if weighted:
+        wn = obj.modifiers.new('Weighted normals', 'WEIGHTED_NORMAL')
+        wn.keep_sharp = True
+        wn.weight = 50
+    MODEL_OBJS.append(obj)
+    return obj
+
+
+def rounded_box(name, dims_mm, loc_mm, material, *, bevel=16.0, segments=3, rot=(0.0, 0.0, 0.0), weighted=True):
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=[v * 0.001 for v in loc_mm], rotation=rot)
+    obj = bpy.context.active_object
+    obj.name = name
+    obj.scale = [v * 0.001 for v in dims_mm]
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    if bevel > 0:
+        mod = obj.modifiers.new('Soft edge', 'BEVEL')
+        mod.width = bevel * 0.001
+        mod.segments = segments
+        mod.limit_method = 'ANGLE'
+        mod.angle_limit = math.radians(27)
+        mod.harden_normals = True
+    return _finish(obj, material, smooth=True, weighted=weighted)
+
+
+def cylinder(name, radius_mm, depth_mm, loc_mm, material, *, axis='Z', vertices=64, bevel=0.0, segments=3):
+    rot = {'Z': (0.0, 0.0, 0.0), 'Y': (math.pi / 2, 0.0, 0.0), 'X': (0.0, math.pi / 2, 0.0)}[axis]
+    bpy.ops.mesh.primitive_cylinder_add(vertices=vertices, radius=radius_mm * 0.001, depth=depth_mm * 0.001,
+                                        end_fill_type='NGON', location=[v * 0.001 for v in loc_mm], rotation=rot)
+    obj = bpy.context.active_object
+    obj.name = name
+    if bevel > 0:
+        mod = obj.modifiers.new('Edge round', 'BEVEL')
+        mod.width = bevel * 0.001
+        mod.segments = segments
+        mod.limit_method = 'ANGLE'
+        mod.angle_limit = math.radians(27)
+        mod.harden_normals = True
+        # Mark edges between caps and wall sharp? weighted normals handles it with bevel.
+    return _finish(obj, material, smooth=True, weighted=bevel > 0)
+
+
+def torus(name, major_mm, minor_mm, loc_mm, material, *, axis='Y', major_seg=64, minor_seg=14):
+    rot = (math.pi / 2, 0.0, 0.0) if axis == 'Y' else (0.0, 0.0, 0.0)
+    bpy.ops.mesh.primitive_torus_add(major_radius=major_mm * 0.001, minor_radius=minor_mm * 0.001,
+                                     major_segments=major_seg, minor_segments=minor_seg,
+                                     location=[v * 0.001 for v in loc_mm], rotation=rot)
+    obj = bpy.context.active_object
+    obj.name = name
+    return _finish(obj, material, smooth=True, weighted=False)
+
+
+def sphere(name, radius_mm, loc_mm, material, segments=32, rings=16):
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=segments, ring_count=rings, radius=radius_mm * 0.001,
+                                         location=[v * 0.001 for v in loc_mm])
+    obj = bpy.context.active_object
+    obj.name = name
+    return _finish(obj, material, smooth=True)
+
+
+def R_for_normal(normal: str) -> Matrix:
+    cols = {
+        '-Y': [(1, 0, 0), (0, 0, 1), (0, -1, 0)],
+        '+Y': [(-1, 0, 0), (0, 0, 1), (0, 1, 0)],
+        '+X': [(0, 1, 0), (0, 0, 1), (1, 0, 0)],
+        '-X': [(0, -1, 0), (0, 0, 1), (-1, 0, 0)],
+    }[normal]
+    return Matrix(cols).transposed()
+
+
+def text_mesh(name: str, body: str, size_mm: float, loc_mm: tuple, normal: str, material: bpy.types.Material,
+              *, font=F_SEGOE_SB, extrude_mm=3.5, bevel_mm=0.35, resolution=3, spacing=1.0):
+    key = str(font)
+    if key not in FONT_CACHE:
+        FONT_CACHE[key] = bpy.data.fonts.load(str(font))
+    cu = bpy.data.curves.new(name, 'FONT')
+    cu.body = body
+    cu.font = FONT_CACHE[key]
+    cu.size = size_mm * 0.001
+    cu.align_x = 'CENTER'
+    cu.align_y = 'CENTER'
+    cu.extrude = extrude_mm * 0.001
+    cu.bevel_depth = bevel_mm * 0.001
+    cu.bevel_resolution = 0
+    cu.resolution_u = resolution
+    cu.space_character = spacing
+    obj = bpy.data.objects.new(name, cu)
+    scene.collection.objects.link(obj)
+    trans = Matrix.Translation([v * 0.001 for v in loc_mm])
+    obj.matrix_world = trans @ R_for_normal(normal).to_4x4()
+    bpy.context.view_layer.update()
+    bpy.ops.object.select_all(action='DESELECT')
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+    bpy.ops.object.convert(target='MESH')
+    obj = bpy.context.active_object
+    obj.data.materials.append(material)
+    # After conversion faces carry decent normals; set smooth only for the rounded side strokes.
+    for p in obj.data.polygons:
+        p.use_smooth = True
+    # Mark flat caps + bevel sharper than the gently curved stems.
+    try:
+        bpy.ops.object.shade_smooth_by_angle(angle=math.radians(28), keep_sharp_edges=True)
+    except Exception:
+        pass
+    MODEL_OBJS.append(obj)
+    return obj
+
+
+# ---------------------------------------------------------------------------- external dimensions
+L, W = 4000.0, 2000.0
+Z_FLOOR = 750.0
+Z_TOP = 3000.0
+CX = [522.5, 1507.5, 2492.5, 3477.5]
+DOOR_X0 = [c - 325 for c in CX]
+DOOR_X1 = [c + 325 for c in CX]
+
+
+# ============================================================================ main exterior shell
+rounded_box('PW_body_shell', (4000, 2000, 2280), (2000, 1000, 1840), M_PEARL, bevel=67, segments=6)
+rounded_box('PW_roof_crown', (4200, 2160, 108), (2000, 1000, 2946), M_ROOF, bevel=48, segments=6)
+rounded_box('PW_roof_brass_reveal', (4014, 2014, 22), (2000, 1000, 2897), M_BRASS_SATIN, bevel=9, segments=3)
+
+# Low glossy skirt strips just above the chassis, behind the doors
+for side, y_c in (('A', -11.0), ('B', 2011.0)):
+    rounded_box(f'PW_lower_skirt_{side}', (3900, 42, 70), (2000, y_c, 742), M_GASKET, bevel=18, segments=4)
+
+# Flush roof skylight pods — two restrained detail jewels visible in the 360° view.
+for i, rx in enumerate((1180.0, 2820.0), 1):
+    rounded_box(f'PW_roof_skylight_frame_{i}', (486, 300, 16), (rx, 1000, 3003), M_BRASS, bevel=18, segments=4)
+    rounded_box(f'PW_roof_skylight_glass_{i}', (450, 264, 19), (rx, 1000, 3011), M_GLASS, bevel=20, segments=5)
+    # tiny brushed latch on the longerons side of the pod
+    rounded_box(f'PW_roof_skylight_latch_{i}', (84, 14, 9), (rx, 874, 3018), M_BRASS, bevel=4, segments=2)
+
+
+# ============================================================================ doors
+def build_door(side: str, sign: int, ysurf: float, bay: int, n: int):
+    cx = CX[bay]
+    yg = lambda d: ysurf + sign * d
+
+    # dark shadow-gap frame and the softly radiused leaf
+    rounded_box(f'P{side}_door{n:02d}_shadow_gasket', (690, 26, 2024), (cx, yg(0), 1750), M_GASKET,
+                bevel=11, segments=4)
+    rounded_box(f'P{side}_door{n:02d}_leaf', (662, 52, 2001), (cx, yg(20), 1750.5), M_TEAL,
+                bevel=19, segments=5)
+    # tone-on-tone pressed inner panel
+    rounded_box(f'P{side}_door{n:02d}_pressed_panel', (568, 13, 1672), (cx, yg(49), 1750), M_TEAL_PANEL,
+                bevel=6, segments=4)
+
+    # champagne medallion: torus ring, cabin number, tiny caption
+    outer = yg(56.5)
+    torus(f'P{side}_door{n:02d}_medallion_ring', 107, 8.5, (cx, outer, 2200), M_BRASS,
+          major_seg=72, minor_seg=14)
+    text_mesh(f'P{side}_door{n:02d}_number', f'{n:02d}', 156, (cx, yg(57.2), 2192), '-Y' if sign < 0 else '+Y',
+              M_IVORY_TEXT, font=F_SEGOE_SB, extrude_mm=4.5, bevel_mm=0.45, resolution=4, spacing=1.0)
+    text_mesh(f'P{side}_door{n:02d}_cabin_word', 'C A B I N', 26, (cx, yg(57.4), 2050),
+              '-Y' if sign < 0 else '+Y', M_BRASS, font=F_SEGOE_SB, extrude_mm=2.2, bevel_mm=0.22,
+              resolution=3, spacing=1.0)
+
+    # hinges on the left stile, satin brass capsules
+    for k, hz in enumerate((910, 1690, 2530), 1):
+        rounded_box(f'P{side}_door{n:02d}_hinge_{k}', (29, 24, 124), (cx - 323, yg(54), hz), M_BRASS_SATIN,
+                    bevel=10, segments=4)
+
+    # handle backplate, lever and jewel indicator
+    hx = cx + 228
+    rounded_box(f'P{side}_door{n:02d}_handle_backplate', (37, 18, 190), (hx, yg(64), 1550), M_BRASS_SATIN,
+                bevel=8.8, segments=4)
+    rounded_box(f'P{side}_door{n:02d}_handle_lever', (150, 26, 28), (hx - 56, yg(78), 1588), M_BRASS,
+                bevel=12.0, segments=4)
+    cylinder(f'P{side}_door{n:02d}_handle_pivot', 18.5, 20, (hx, yg(80), 1588), M_BRASS_SATIN,
+             axis='Y', vertices=40, bevel=4, segments=3)
+    # occupancy jewel: brass bezel + luminous mint centre
+    cylinder(f'P{side}_door{n:02d}_status_bezel', 19, 9, (hx, yg(65.5), 1688), M_BRASS,
+             axis='Y', vertices=40, bevel=3, segments=3)
+    cylinder(f'P{side}_door{n:02d}_status_glow', 12.2, 5.5, (hx, yg(72.5), 1688), M_MINT,
+             axis='Y', vertices=36, bevel=2, segments=3)
+
+    # dark louvre recess with five fine champagne blades
+    rounded_box(f'P{side}_door{n:02d}_louvre_recess', (390, 8, 136), (cx, yg(59.5), 992), M_GASKET,
+                bevel=4, segments=3)
+    for k in range(5):
+        zz = 946 + k * 26
+        rounded_box(f'P{side}_door{n:02d}_louvre_blade_{k+1}', (354, 7, 7.2), (cx, yg(65.4), zz), M_BRASS_SATIN,
+                    bevel=3.3, segments=3)
+
+
+for bay in range(4):
+    build_door('A', -1, 0.0, bay, bay + 1)
+    build_door('B', +1, 2000.0, bay, bay + 5)
+
+
+# ============================================================================ brand plaque on the front
+# a jewellery-like layered badge: champagne backplate, deep petrol enamel face, ivory lettering
+rounded_box('PW_front_badge_brass_rim', (38, 1280, 448), (4001, 1000, 2345), M_BRASS, bevel=14, segments=5)
+rounded_box('PW_front_badge_enamel', (48, 1238, 404), (4012, 1000, 2345), M_ROOF, bevel=18, segments=5)
+text_mesh('PW_front_wordmark', 'AQUA 08', 178, (4037.0, 1000, 2362), '+X', M_IVORY_TEXT,
+          font=F_SEGOE_SB, extrude_mm=5.0, bevel_mm=0.5, resolution=4, spacing=1.04)
+text_mesh('PW_front_subline', 'M O B I L E   S A N I T A T I O N', 29, (4037.2, 1000, 2250), '+X', M_BRASS,
+          font=F_SEGOE_SB, extrude_mm=2.5, bevel_mm=0.24, resolution=3, spacing=1.0)
+# tiny three-droplet motif under the wordmark, reads as a water mark
+for k, dy in enumerate((-24, 0, 24)):
+    cylinder(f'PW_front_droplet_{k+1}', 5.2, 4, (4037.8, 1000 + dy, 2202), M_BRASS, axis='X', vertices=24,
+             bevel=1.8, segments=2)
+
+# subtle side marque on the cream band above the doors, both sides
+for side, sign, ysurf in (('A', -1, 0.0), ('B', +1, 2000.0)):
+    text_mesh(f'PW_side_{side}_marque', 'A Q U A   0 8', 54, (2000, ysurf + sign * 1.0, 2828),
+              '-Y' if sign < 0 else '+Y', M_TEAL_TEXT, font=F_SEGOE_SB, extrude_mm=2.0, bevel_mm=0.22,
+              resolution=3, spacing=1.0)
+
+
+# ============================================================================ wheels, tyres and fenders
+AXLES = (1650.0, 2330.0)
+WHEEL_YC = (190.0, 1810.0)
+
+
+def build_wheel(ax: float, wy: float, idx: str, outdir: int):
+    wz = 298.0
+    # tyre: fat cylinder with generous rounded shoulders
+    cylinder(f'PW_tyre_{idx}', 298, 185, (ax, wy, wz), M_RUBBER, axis='Y', vertices=80, bevel=46, segments=6)
+    yface = wy + outdir * 86.0
+    # moulded sidewall rings
+    torus(f'PW_tyre_ring_outer_{idx}', 251, 7.0, (ax, wy + outdir * 78.5, wz), M_RUBBER_DETAIL, axis='Y', major_seg=80, minor_seg=10)
+    torus(f'PW_tyre_ring_inner_{idx}', 214, 3.0, (ax, wy + outdir * 86.0, wz), M_RUBBER_DETAIL, axis='Y', major_seg=72, minor_seg=8)
+    # forged rim barrel and diamond-cut lip
+    cylinder(f'PW_rim_barrel_{idx}', 199, 26, (ax, wy + outdir * 82.0, wz), M_ALLOY, axis='Y', vertices=72, bevel=7, segments=4)
+    torus(f'PW_rim_lip_{idx}', 188, 8.0, (ax, wy + outdir * 91.0, wz), M_ALLOY, axis='Y', major_seg=80, minor_seg=12)
+    cylinder(f'PW_rim_dark_well_{idx}', 174, 16, (ax, wy + outdir * 91.5, wz), M_ALLOY_DARK, axis='Y', vertices=72, bevel=5, segments=3)
+    # six swept spokes, crisp machined faces
+    for k in range(6):
+        theta = math.radians(k * 60 + 30)
+        rr = 113.0
+        px = ax + math.cos(theta) * rr
+        pz = wz + math.sin(theta) * rr
+        rounded_box(f'PW_rim_spoke_{idx}_{k+1}', (135, 16, 30), (px, wy + outdir * 96.0, pz), M_ALLOY,
+                    bevel=7.3, segments=4, rot=(0.0, -theta, 0.0))
+    # champagne hub with enamel centre cap
+    cylinder(f'PW_hub_{idx}', 66, 24, (ax, wy + outdir * 96.0, wz), M_BRASS, axis='Y', vertices=56, bevel=8, segments=4)
+    cylinder(f'PW_hub_enamel_{idx}', 43, 12, (ax, wy + outdir * 108.0, wz), M_TEAL, axis='Y', vertices=48, bevel=5, segments=3)
+    torus(f'PW_hub_ring_{idx}', 49, 3.0, (ax, wy + outdir * 112.0, wz), M_BRASS, axis='Y', major_seg=48, minor_seg=8)
+    # five neat lug fasteners on a slightly outer circle
+    for k in range(5):
+        a = math.radians(k * 72 + 18)
+        cylinder(f'PW_lug_{idx}_{k+1}', 9.0, 10, (ax + 74 * math.cos(a), wy + outdir * 106.0, wz + 74 * math.sin(a)),
+                 M_ALLOY, axis='Y', vertices=24, bevel=2.5, segments=2)
+
+
+for ai, ax in enumerate(AXLES, 1):
+    for wi, wy in enumerate(WHEEL_YC):
+        side = 'A' if wi == 0 else 'B'
+        build_wheel(ax, wy, f'{ai}_{side}', -1 if wi == 0 else +1)
+        ylo = wy - 116 if wi == 0 else wy - 116
+        rounded_box(f'PW_fender_{ai}_{side}', (716, 232, 60), (ax, wy, 625), M_ROOF, bevel=29, segments=6)
+        # discreet dark stay between wheel arch and floor
+        rounded_box(f'PW_fender_stay_{ai}_{side}', (55, 62, 74), (ax, wy, 676), M_CHASSIS, bevel=14, segments=3)
+
+# axle tubes
+for i, ax in enumerate(AXLES, 1):
+    cylinder(f'PW_axle_{i}', 33, 1620, (ax, 1000, 298), M_CHASSIS, axis='Y', vertices=48, bevel=5, segments=2)
+
+
+# ============================================================================ ladder frame and A-frame drawbar
+for i, fy in enumerate((580.0, 1420.0), 1):
+    rounded_box(f'PW_chassis_rail_{i}', (3840, 80, 120), (2000, fy, 600), M_CHASSIS, bevel=19, segments=4)
+for i, xc in enumerate((150, 520, 980, 1450, 1920, 2390, 2860, 3330, 3770), 1):
+    rounded_box(f'PW_chassis_crossmember_{i}', (64, 760, 84), (xc, 1000, 590), M_CHASSIS, bevel=15, segments=3)
+
+# drawbar: two soft-edged beams converging at the coupler
+for j, fy in enumerate((580.0, 1420.0)):
+    p1 = Vector((3520.0, fy))
+    p2 = Vector((4980.0, 1000.0))
+    mid = (p1 + p2) / 2.0
+    dv = p2 - p1
+    length = dv.length
+    ang = math.atan2(dv.y, dv.x)
+    rounded_box(f'PW_drawbar_beam_{j+1}', (length, 96, 100), (mid.x, mid.y, 605), M_CHASSIS, bevel=28, segments=5,
+                rot=(0.0, 0.0, ang))
+# front cross-tube / stiffener, polished coupler neck and ball head
+rounded_box('PW_drawbar_front_member', (92, 1000, 112), (3700, 1000, 601), M_CHASSIS, bevel=25, segments=4)
+rounded_box('PW_drawbar_coupler_neck', (202, 88, 82), (5078, 1000, 609), M_CHASSIS, bevel=27, segments=4)
+sphere('PW_coupler_ball_head', 61, (5160, 1000, 610), M_STEEL, segments=40, rings=20)
+cylinder('PW_coupler_collar', 47, 34, (5115, 1000, 610), M_BRASS_SATIN, axis='X', vertices=48, bevel=8, segments=3)
+# small safety-socket accent on the beam
+cylinder('PW_drawbar_socket', 21, 75, (4570, 895, 606), M_STEEL, axis='Y', vertices=32, bevel=5, segments=2)
+
+# jockey assembly: titanium stem, alloy/brass wheel and brass winding handle
+cylinder('PW_jockey_stem', 23, 900, (4650, 1000, 562), M_STEEL, axis='Z', vertices=40, bevel=6, segments=3)
+rounded_box('PW_jockey_clamp', (120, 108, 95), (4650, 1000, 610), M_CHASSIS, bevel=25, segments=4, )
+cylinder('PW_jockey_handle_bar', 12, 150, (4595, 1000, 1020), M_STEEL, axis='X', vertices=28, bevel=4, segments=2)
+torus('PW_jockey_crank_loop', 33, 8.0, (4525, 1000, 1020), M_BRASS, axis='Y', major_seg=40, minor_seg=12)
+cylinder('PW_jockey_wheel_tyre', 110, 50, (4650, 1000, 110), M_RUBBER, axis='Y', vertices=64, bevel=22, segments=4)
+cylinder('PW_jockey_wheel_rim', 74, 56, (4650, 1000, 110), M_ALLOY, axis='Y', vertices=48, bevel=15, segments=3)
+cylinder('PW_jockey_wheel_hub', 36, 64, (4650, 1000, 110), M_BRASS, axis='Y', vertices=40, bevel=9, segments=3)
+
+
+# ============================================================================ rear signature and service panel
+for i, ly in enumerate((150.0, 1850.0), 1):
+    rounded_box(f'PW_rear_lamp_housing_{i}', (31, 122, 314), (-9, ly, 1118), M_GASKET, bevel=14, segments=4)
+    rounded_box(f'PW_rear_ruby_bar_{i}', (12, 72, 196), (-25.0, ly, 1075), M_RED, bevel=5.5, segments=3)
+    rounded_box(f'PW_rear_amber_bar_{i}', (12, 72, 34), (-25.0, ly, 1210), M_AMBER, bevel=5.0, segments=3)
+    # little reverse-light pearl below the signature
+    rounded_box(f'PW_rear_reverse_lens_{i}', (10, 46, 18), (-24.5, ly, 976), M_IVORY_TEXT, bevel=4.0, segments=3)
+
+# service panel: brass surround, graphite enamel hatch, smoked status display
+rounded_box('PW_rear_service_surround', (18, 690, 1540), (-3, 1000, 1620), M_BRASS_SATIN, bevel=10, segments=3)
+rounded_box('PW_rear_service_hatch', (29, 640, 1490), (-12, 1000, 1620), M_ROOF, bevel=15, segments=4)
+rounded_box('PW_rear_display_bezel', (11, 318, 180), (-29.5, 1000, 2110), M_BRASS, bevel=5.4, segments=3)
+rounded_box('PW_rear_display_glass', (7, 286, 148), (-36.5, 1000, 2110), M_DISPLAY, bevel=4.5, segments=3)
+text_mesh('PW_rear_display_text', '08   READY', 43, (-40.5, 1000, 2111), '-X', M_MINT_DIGITS,
+          font=F_SEGOE_SB, extrude_mm=1.2, bevel_mm=0.12, resolution=3)
+text_mesh('PW_rear_service_word', 'S E R V I C E', 35, (-27.0, 1000, 2260), '-X', M_BRASS,
+          font=F_SEGOE_SB, extrude_mm=2.0, bevel_mm=0.2, resolution=3)
+for k, (dy, mat, rr) in enumerate(((-92, M_MINT, 13), (-22, M_BRASS, 13), (48, M_AMBER, 13))):
+    cylinder(f'PW_rear_indicator_{k+1}', rr, 10, (-29.0, 1000 + dy, 1910), mat, axis='X', vertices=32, bevel=3.5, segments=3)
+    # tiny bezel disc behind each jewel
+    cylinder(f'PW_rear_indicator_bezel_{k+1}', rr + 6, 7, (-26.0, 1000 + dy, 1910), M_BRASS, axis='X', vertices=32, bevel=2.2, segments=2)
+# water and waste service caps with engraved-style letters via raised capsules
+for k, (dy, label) in enumerate(((-105, 'H2O'), (105, 'OUT'))):
+    cylinder(f'PW_rear_cap_bezel_{k+1}', 49, 17, (-29.0, 1000 + dy, 1500), M_BRASS, axis='X', vertices=40, bevel=5, segments=3)
+    cylinder(f'PW_rear_cap_{k+1}', 37, 22, (-33.0, 1000 + dy, 1500), M_IVORY_TEXT if k == 0 else M_GASKET, axis='X',
+             vertices=36, bevel=5, segments=3)
+    text_mesh(f'PW_rear_cap_text_{k+1}', label, 22, (-45.1, 1000 + dy, 1500), '-X', M_TEAL_TEXT if k == 0 else M_BRASS,
+              font=F_SEGOE_SB, extrude_mm=1.3, bevel_mm=0.12, resolution=3)
+# a small model designation on the rear shoulder
+text_mesh('PW_rear_wordmark', 'AQUA 08', 55, (-1.6, 1000, 2510), '-X', M_TEAL_TEXT,
+          font=F_SEGOE_SB, extrude_mm=2.4, bevel_mm=0.24, resolution=3, spacing=1.03)
+# underrun bumper with a satin champagne insert
+rounded_box('PW_rear_underrun', (95, 1660, 96), (-32, 1000, 572), M_CHASSIS, bevel=24, segments=4)
+rounded_box('PW_rear_underrun_inlay', (17, 1180, 26), (-82, 1000, 598), M_BRASS_SATIN, bevel=7, segments=3)
+for i, by in enumerate((690.0, 1310.0), 1):
+    # forged brackets visually tie the underrun beam to the rear crossmember
+    rounded_box(f'PW_rear_underrun_bracket_{i}', (172, 72, 62), (32, by, 598), M_CHASSIS, bevel=20, segments=4)
+# reflectors low on the rear corners
+for i, ly in enumerate((95.0, 1905.0), 1):
+    rounded_box(f'PW_rear_side_reflector_{i}', (14, 36, 86), (-8, ly, 802), M_REFLECTOR, bevel=7, segments=3)
+
+
+# ============================================================================ export only the model objects
+MODEL_OBJS[:] = [o for o in MODEL_OBJS if o is not None and o.name in bpy.data.objects]
+print(f'MODEL OBJECTS: {len(MODEL_OBJS)}')
+# Deselect everything, select only model geometry, keep one active object for the exporter context.
+bpy.ops.object.select_all(action='DESELECT')
+for o in MODEL_OBJS:
+    o.select_set(True)
+bpy.context.view_layer.objects.active = MODEL_OBJS[0]
+bpy.context.view_layer.update()
+
+# scene-level metadata travels to GLB extras
+scene['asset_name'] = 'AQUA 08 — toilet trailer TP-4208, website exterior visualisation'
+scene['nominal_body_mm'] = '4000 x 2000 x 3000'
+scene['nominal_overall_length_mm'] = '5220'
+scene['note'] = 'Artistic exterior visualisation based on technical proposal TP-4208. Not for manufacturing.'
+
+export_kwargs = dict(
+    filepath=str(OUT), export_format='GLB', use_selection=True, export_apply=True, export_yup=True,
+    export_materials='EXPORT', export_cameras=False, export_lights=False, export_animations=False,
+    export_extras=True, export_texcoords=False, export_tangents=False, export_attributes=False,
+)
+try:
+    bpy.ops.export_scene.gltf(**export_kwargs)
+except TypeError as exc:
+    print('EXPORT KWARG ISSUE', exc)
+    for key in ('export_attributes', 'export_extras', 'export_texcoords', 'export_tangents'):
+        export_kwargs.pop(key, None)
+    bpy.ops.export_scene.gltf(**export_kwargs)
+print('EXPORTED', OUT, OUT.stat().st_size)
+
+if '--blend' in sys.argv:
+    blend_path = ROOT / '_review' / 'AQUA08_model.blend'
+    bpy.ops.wm.save_as_mainfile(filepath=str(blend_path))
+    print('SAVED BLEND', blend_path)
