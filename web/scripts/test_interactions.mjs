@@ -26,6 +26,7 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 // ------------------------------------------------------------------ desktop flow
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
 const page = await ctx.newPage();
+page.setDefaultTimeout(120000);
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
@@ -34,6 +35,8 @@ await page.waitForFunction(() => document.documentElement.dataset.aquaReady === 
 await pause(900);
 const initial = await page.evaluate(() => ({ cam: window.__AQUA__.getCamera(), state: { ...window.__AQUA__.state } }));
 check('model loads and WebGL scene is ready', initial.state.ready === true, `home distance ${await page.evaluate(() => window.__AQUA__.getHomeDistance().toFixed(2))}`);
+const doorsInitially = await page.evaluate(() => window.__AQUA__.getDoors());
+check('all eight cabins and their pull-out steps start closed', doorsInitially.length === 8 && doorsInitially.every((d) => d.progress === 0 && d.target === 0 && d.stepsVisible === false), `${doorsInitially.length} doors, ${doorsInitially.filter((d) => d.stepsVisible).length} steps visible`);
 check('auto-rotate is on by default', initial.state.auto === true);
 const btn = await page.locator('#btn-spin').getAttribute('aria-pressed');
 check('auto-rotate toggle exposes pressed state', btn === 'true');
@@ -112,6 +115,34 @@ await page.screenshot({ path: path.join(out, 'state-fairing-tip.png') });
 await page.mouse.move(720, 150);
 await pause(250);
 
+// Individual door: hover hint, raycast click, warm cabin reveal and three-tier pull-out stair.
+await page.mouse.move(1060, 475);
+await page.waitForFunction(() => document.querySelector('#door-tip').classList.contains('is-visible'), null, { timeout: 20000 });
+const doorHover = await page.evaluate(() => ({ text: document.querySelector('#door-tip').textContent, cursorClass: document.querySelector('#model-canvas').className }));
+check('door leaf shows an individual open hint on hover', doorHover.text.includes('Открыть кабину 04') && doorHover.cursorClass.includes('is-door-hover'), doorHover.text);
+await page.screenshot({ path: path.join(out, 'state-door-hover.png') });
+await page.mouse.click(1060, 475);
+await page.waitForFunction(() => window.__AQUA__.getDoors().some((d) => d.key === 'A_04' && d.target === 1 && d.progress >= 0.999), null, { timeout: 90000 });
+await page.mouse.move(700, 150);
+await pause(900);
+const oneDoor = await page.evaluate(() => ({ doors: window.__AQUA__.getDoors(), state: { ...window.__AQUA__.state }, label: document.querySelector('#btn-doors-label').textContent, count: document.querySelector('#doors-count').textContent, pressed: document.querySelector('#btn-doors').getAttribute('aria-pressed'), zoom: window.__AQUA__.getDoorZoom(), pins: document.querySelectorAll('.hotspot.is-visible').length }));
+check('clicking a door opens exactly that cabin', oneDoor.state.doorsTarget === 1 && oneDoor.state.doorsOpen === 1 && oneDoor.doors.some((d) => d.key === 'A_04' && d.progress === 1), `doors target ${oneDoor.state.doorsTarget}, actual ${oneDoor.state.doorsOpen}`);
+check('the opened cabin deploys its own pull-out steps', oneDoor.doors.find((d) => d.key === 'A_04').stepsVisible === true && oneDoor.doors.filter((d) => d.stepsVisible).length === 1 && oneDoor.zoom > 1.01, `zoom ×${oneDoor.zoom.toFixed(3)}`);
+check('door CTA reflects partial open state and pins step aside', oneDoor.label === 'Открыть все двери' && oneDoor.count === '1 / 8' && oneDoor.pressed === 'false' && oneDoor.pins === 0, `${oneDoor.label}, ${oneDoor.count}, pins ${oneDoor.pins}`);
+await page.screenshot({ path: path.join(out, 'state-door-open-one.png'), timeout: 120000 });
+await page.locator('#btn-doors').click();
+await page.waitForFunction(() => window.__AQUA__.getDoors().every((d) => d.target === 1 && d.progress >= 0.999), null, { timeout: 120000 });
+await pause(1000);
+const allDoors = await page.evaluate(() => ({ doors: window.__AQUA__.getDoors(), state: { ...window.__AQUA__.state }, label: document.querySelector('#btn-doors-label').textContent, count: document.querySelector('#doors-count').textContent, pressed: document.querySelector('#btn-doors').getAttribute('aria-pressed'), zoom: window.__AQUA__.getDoorZoom() }));
+check('"Открыть все двери" reveals all eight cabins and all eight stairs', allDoors.state.doorsOpen === 8 && allDoors.doors.every((d) => d.progress === 1 && d.stepsVisible) && allDoors.pressed === 'true' && allDoors.label === 'Закрыть двери' && allDoors.count === '8 / 8', `${allDoors.count}, zoom ×${allDoors.zoom.toFixed(3)}`);
+check('camera eases back to frame the opened footprint', allDoors.zoom > 1.15, `zoom ×${allDoors.zoom.toFixed(3)}`);
+await page.screenshot({ path: path.join(out, 'state-doors-open-all.png'), timeout: 120000 });
+await page.locator('#btn-doors').click();
+await page.waitForFunction(() => window.__AQUA__.getDoors().every((d) => d.target === 0 && d.progress <= 0.0001), null, { timeout: 120000 });
+await pause(700);
+const closedAgain = await page.evaluate(() => ({ doors: window.__AQUA__.getDoors(), state: { ...window.__AQUA__.state }, label: document.querySelector('#btn-doors-label').textContent, count: document.querySelector('#doors-count').textContent, zoom: window.__AQUA__.getDoorZoom(), pins: document.querySelectorAll('.hotspot.is-visible').length }));
+check('closing the doors retracts every stair and restores the hero framing', closedAgain.state.doorsOpen === 0 && closedAgain.doors.every((d) => !d.stepsVisible) && closedAgain.label === 'Открыть двери' && closedAgain.count === '0 / 8' && closedAgain.zoom < 1.0001 && closedAgain.pins > 0, `zoom ×${closedAgain.zoom.toFixed(3)}, pins ${closedAgain.pins}`);
+
 // toggling on from the small control makes the camera orbit again
 await page.locator('#btn-spin-small').click();
 const on1 = await page.evaluate(() => ({ cam: window.__AQUA__.getCamera().position, state: { ...window.__AQUA__.state } }));
@@ -156,6 +187,7 @@ await ctx.close();
 // ------------------------------------------------------------------ mobile layout and touch-sized controls
 const mctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
 const m = await mctx.newPage();
+m.setDefaultTimeout(120000);
 const mErrors = [];
 m.on('pageerror', (e) => mErrors.push(e.message));
 m.on('console', (msg) => { if (msg.type() === 'error') mErrors.push(msg.text()); });
@@ -166,7 +198,7 @@ const mobileInfo = await m.evaluate(() => {
   const rect = (s) => { const r = document.querySelector(s).getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }; };
   return {
     innerWidth, scrollWidth: document.documentElement.scrollWidth, scrollHeight: document.documentElement.scrollHeight,
-    stage: rect('#stage'), ui: rect('.viewer-ui'), hint: rect('.hint'), title: rect('h1'), lead: rect('.lead'), actions: rect('.hero__actions'), stats: rect('.stats'),
+    stage: rect('#stage'), ui: rect('.viewer-ui'), cta: rect('#btn-doors'), hint: rect('.hint'), title: rect('h1'), lead: rect('.lead'), actions: rect('.hero__actions'), stats: rect('.stats'),
     hotspotsDisplay: getComputedStyle(document.querySelector('.hotspot')).display,
     ready: document.documentElement.dataset.aquaReady,
   };
@@ -174,6 +206,7 @@ const mobileInfo = await m.evaluate(() => {
 fs.writeFileSync(path.join(out, 'mobile-layout.json'), JSON.stringify(mobileInfo, null, 2));
 check('mobile has no horizontal overflow', mobileInfo.scrollWidth === mobileInfo.innerWidth, `${mobileInfo.scrollWidth}px / ${mobileInfo.innerWidth}px`);
 check('mobile controls fit inside viewport', mobileInfo.ui.left >= 0 && mobileInfo.ui.right <= 390.5 && mobileInfo.ui.bottom <= mobileInfo.stage.bottom, `UI ${mobileInfo.ui.left.toFixed(0)}–${mobileInfo.ui.right.toFixed(0)}px of 390`);
+check('mobile door CTA fits inside the stage', mobileInfo.cta.left >= 0 && mobileInfo.cta.right <= 390.5 && mobileInfo.cta.top >= mobileInfo.stage.top - 0.5 && mobileInfo.cta.bottom <= mobileInfo.stage.bottom, `CTA ${mobileInfo.cta.left.toFixed(0)}–${mobileInfo.cta.right.toFixed(0)}px, top ${mobileInfo.cta.top.toFixed(0)}`);
 check('mobile tooltips are suppressed', mobileInfo.hotspotsDisplay === 'none');
 check('no JavaScript errors on mobile', mErrors.length === 0, mErrors.join(' | '));
 await m.screenshot({ path: path.join(out, 'final-mobile-full.png'), fullPage: true });
@@ -186,6 +219,15 @@ await pause(400);
 const mobilePreset = await m.evaluate(() => ({ active: window.__AQUA__.state.activePreset, tween: window.__AQUA__.state.tween }));
 check('mobile tap changes the view', mobilePreset.active === 'front' && mobilePreset.tween === null);
 await m.screenshot({ path: path.join(out, 'final-mobile-front.png') });
+await m.locator('.segmented button[data-view="hero"]').tap();
+await m.waitForFunction(() => window.__AQUA__.state.tween === null, null, { timeout: 20000 });
+await pause(400);
+await m.locator('#btn-doors').tap();
+await m.waitForFunction(() => window.__AQUA__.getDoors().every((d) => d.target === 1 && d.progress >= 0.999), null, { timeout: 150000 });
+await pause(900);
+const mobileOpen = await m.evaluate(() => ({ state: { ...window.__AQUA__.state }, doors: window.__AQUA__.getDoors(), pressed: document.querySelector('#btn-doors').getAttribute('aria-pressed'), label: document.querySelector('#btn-doors-label').textContent, scrollWidth: document.documentElement.scrollWidth, innerWidth }));
+check('mobile tap opens every cabin and deploys every stair without overflow', mobileOpen.state.doorsOpen === 8 && mobileOpen.doors.every((d) => d.progress === 1 && d.stepsVisible) && mobileOpen.pressed === 'true' && mobileOpen.label === 'Закрыть двери' && mobileOpen.scrollWidth === mobileOpen.innerWidth, `${mobileOpen.label}, ${mobileOpen.scrollWidth}px / ${mobileOpen.innerWidth}px`);
+await m.screenshot({ path: path.join(out, 'final-mobile-open.png'), timeout: 120000 });
 await mctx.close();
 
 await browser.close();

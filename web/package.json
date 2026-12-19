@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5173",
-    "model:optimize": "gltf-transform optimize ../assets/aqua08_raw.glb public/models/aqua08.glb --compress meshopt --simplify false --palette false --texture-compress false",
+    "model:optimize": "gltf-transform optimize ../assets/aqua08_raw.glb public/models/aqua08.glb --compress meshopt --simplify false --palette false --texture-compress false --flatten false --join false --instance false",
+    "model:static": "node scripts/export_static_closed.mjs && gltf-transform optimize ../_review/aqua08_static_raw.glb ../output/AQUA08_static.glb --compress meshopt --simplify false --palette false --texture-compress false",
     "model:validate": "gltf-transform validate public/models/aqua08.glb",
     "test:ui": "node scripts/test_interactions.mjs",
     "build": "vite build",
@@ -18,6 +19,8 @@
   },
   "devDependencies": {
     "@gltf-transform/cli": "^4.5.1",
+    "@gltf-transform/core": "4.5.1",
+    "@gltf-transform/extensions": "4.5.1",
     "playwright-core": "^1.66.0",
     "vite": "^8.4.4"
   }

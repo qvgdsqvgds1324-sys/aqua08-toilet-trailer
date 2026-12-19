@@ -113,6 +113,20 @@ if SOLAR_TEX.exists():
     M_SOLAR.node_tree.links.new(_solar_tex.outputs['Color'], _solar_bsdf.inputs['Base Color'])
     M_SOLAR['pv_texture'] = 'assets/solar_cells.png'
 
+# Interactive cabin interiors revealed when a door swings open.
+M_CABIN = make_mat('PW24_Eucalyptus_Lacquer', '#275B5A', metallic=0.08, rough=0.36, coat=0.24, coat_rough=0.12)
+M_CABIN_FLOOR = make_mat('PW25_Terrazzo_Graphite', '#22373A', metallic=0.12, rough=0.3, coat=0.28, coat_rough=0.1)
+M_CERAMIC = make_mat('PW26_Warm_Ceramic', '#F3F0E7', metallic=0.0, rough=0.14, coat=0.58, coat_rough=0.055, specular=0.52)
+M_WARM_LED = make_mat('PW27_Warm_Cove_LED', '#FFE4AF', metallic=0.0, rough=0.3, coat=0.1,
+                      emission_hex='#FFD08A', emission=2.8)
+M_STEP_EDGE = make_mat('PW28_Satin_Step_Nosing', '#C7B181', metallic=0.78, rough=0.27, coat=0.15)
+M_MIRROR = make_mat('PW29_Polished_Mirror', '#E8F1F0', metallic=0.93, rough=0.055, coat=0.55, coat_rough=0.03)
+
+RIG_DOORS: dict[str, dict] = {}
+RIG_STEPS: dict[str, dict] = {}
+RIG_NODES: list = []
+DOOR_OPEN_DEG = 92.0
+
 
 # ---------------------------------------------------------------------------- geometry helpers
 def _finish(obj, material, *, smooth=True, weighted=False, name=None):
@@ -181,6 +195,25 @@ def sphere(name, radius_mm, loc_mm, material, segments=32, rings=16):
     return _finish(obj, material, smooth=True)
 
 
+def ellipsoid(name, dims_mm, loc_mm, material, *, segments=32, rings=18):
+    """Soft oval solid (full XYZ diameters in mm) for ceramic WC forms."""
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=segments, ring_count=rings, radius=1.0,
+                                         location=[v * 0.001 for v in loc_mm])
+    obj = bpy.context.active_object
+    obj.name = name
+    obj.scale = [v * 0.0005 for v in dims_mm]
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    return _finish(obj, material, smooth=True, weighted=False)
+
+
+def apply_modifiers(obj):
+    bpy.ops.object.select_all(action='DESELECT')
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+    for mod in list(obj.modifiers):
+        bpy.ops.object.modifier_apply(modifier=mod.name)
+
+
 def _catmull(p0, p1, p2, p3, t):
     return 0.5 * ((2 * p1) + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t
                   + (-p0 + 3 * p1 - 3 * p2 + p3) * t * t * t)
@@ -234,6 +267,43 @@ def lofted_shell(name, stations, material, *, n_theta=48, sub=5, power=2.25, cen
     scene.collection.objects.link(obj)
     obj = _finish(obj, material, smooth=True, weighted=False)
     # keep caps flat; the long lofted skin stays perfectly smooth
+    obj.data.polygons[-1].use_smooth = False
+    obj.data.polygons[-2].use_smooth = False
+    return obj
+
+
+def arc_moulding(name, material, *, ax, wz, radius, radial_half, width_half, y_center,
+                 start_deg, end_deg, n_theta=76, n_phi=20, power=2.0):
+    """Swept wheel-arch section around the XZ plane, with rounded ends.
+
+    radius is the centreline radius; radial_half is section thickness in the wheel plane and
+    width_half is its depth along the axle axis. The superellipse power gives a tailored
+    squircle profile instead of a plain pipe.
+    """
+    verts = []
+    for i in range(n_theta + 1):
+        theta = math.radians(start_deg + (end_deg - start_deg) * i / n_theta)
+        ct, st = math.cos(theta), math.sin(theta)
+        for j in range(n_phi):
+            phi = 2.0 * math.pi * j / n_phi
+            cp, sp = math.cos(phi), math.sin(phi)
+            dr = radial_half * math.copysign(abs(cp) ** (2.0 / power), cp)
+            dy = width_half * math.copysign(abs(sp) ** (2.0 / power), sp)
+            rr = radius + dr
+            verts.append(((ax + rr * ct) * 0.001, (y_center + dy) * 0.001, (wz + rr * st) * 0.001))
+    faces = []
+    for i in range(n_theta):
+        for j in range(n_phi):
+            j2 = (j + 1) % n_phi
+            faces.append((i * n_phi + j, i * n_phi + j2, (i + 1) * n_phi + j2, (i + 1) * n_phi + j))
+    faces.append(tuple(reversed(range(n_phi))))
+    faces.append(tuple(n_theta * n_phi + j for j in range(n_phi)))
+    mesh = bpy.data.meshes.new(name + '_mesh')
+    mesh.from_pydata(verts, [], faces)
+    mesh.update()
+    obj = bpy.data.objects.new(name, mesh)
+    scene.collection.objects.link(obj)
+    obj = _finish(obj, material, smooth=True, weighted=False)
     obj.data.polygons[-1].use_smooth = False
     obj.data.polygons[-2].use_smooth = False
     return obj
@@ -298,7 +368,45 @@ DOOR_X1 = [c + 325 for c in CX]
 
 
 # ============================================================================ main exterior shell
-rounded_box('PW_body_shell', (4000, 2000, 2280), (2000, 1000, 1840), M_PEARL, bevel=67, segments=6)
+body_shell = rounded_box('PW_body_shell', (4000, 2000, 2280), (2000, 1000, 1840), M_PEARL, bevel=67, segments=6)
+# Apply the GRP soft edge before carving the eight real doorway alcoves. The closed doors entirely
+# cover these openings; once a door swings outward the illuminated cabin interior is revealed.
+apply_modifiers(body_shell)
+
+
+def build_doorway_cutters():
+    cutters = []
+    for row, ysurf, inward in ((0, 0.0, 1), (1, 2000.0, -1)):
+        for bay, cx in enumerate(CX):
+            # cavity extends 120 mm outside the skin and 880 mm into the body
+            y_a, y_b = sorted((ysurf - inward * 120.0, ysurf + inward * 880.0))
+            bpy.ops.mesh.primitive_cube_add(size=1.0, location=(cx * 0.001, (y_a + y_b) * 0.0005, 1750.0 * 0.001))
+            cut = bpy.context.active_object
+            cut.name = f'TEMP_doorway_cutter_{row}_{bay}'
+            cut.scale = (650.0 * 0.001, (y_b - y_a) * 0.001, 2000.0 * 0.001)
+            bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+            cut.data.materials.append(M_CABIN)
+            cutters.append(cut)
+    return cutters
+
+
+for _cutter in build_doorway_cutters():
+    bpy.context.view_layer.objects.active = body_shell
+    _bo = body_shell.modifiers.new('Doorway', 'BOOLEAN')
+    _bo.operation = 'DIFFERENCE'
+    _bo.solver = 'EXACT'
+    _bo.object = _cutter
+    try:
+        _bo.material_mode = 'TRANSFER'
+    except Exception:
+        pass
+    bpy.ops.object.modifier_apply(modifier=_bo.name)
+    bpy.data.objects.remove(_cutter, do_unlink=True)
+# Refresh weighted normals after the Boolean so the GRP outer skin keeps clean highlights.
+_wn = body_shell.modifiers.new('Doorway_weighted_normals', 'WEIGHTED_NORMAL')
+_wn.keep_sharp = True
+_wn.weight = 50
+
 rounded_box('PW_roof_crown', (4200, 2160, 108), (2000, 1000, 2946), M_ROOF, bevel=48, segments=6)
 rounded_box('PW_roof_brass_reveal', (4014, 2014, 22), (2000, 1000, 2897), M_BRASS_SATIN, bevel=9, segments=3)
 
@@ -334,10 +442,17 @@ for pi, (pvx, pvy) in enumerate(((1110.0, 500.0), (1110.0, 1500.0), (2890.0, 500
 def build_door(side: str, sign: int, ysurf: float, bay: int, n: int):
     cx = CX[bay]
     yg = lambda d: ysurf + sign * d
+    start_idx = len(MODEL_OBJS)
 
-    # dark shadow-gap frame and the softly radiused leaf
-    rounded_box(f'P{side}_door{n:02d}_shadow_gasket', (690, 26, 2024), (cx, yg(0), 1750), M_GASKET,
-                bevel=11, segments=4)
+    # dark shadow-gap surround built as four bars around a genuine open doorway (not a solid slab)
+    for _gk, _gdims, _gloc in (
+        ('l', (22, 26, 2024), (cx - 334.0, yg(0), 1750)),
+        ('r', (22, 26, 2024), (cx + 334.0, yg(0), 1750)),
+        ('t', (690, 26, 24), (cx, yg(0), 2750)),
+        ('b', (690, 26, 24), (cx, yg(0), 750)),
+    ):
+        rounded_box(f'P{side}_door{n:02d}_shadow_gasket_{_gk}', _gdims, _gloc, M_GASKET, bevel=9.0, segments=4)
+    # softly radiused leaf
     rounded_box(f'P{side}_door{n:02d}_leaf', (662, 52, 2001), (cx, yg(20), 1750.5), M_TEAL,
                 bevel=19, segments=5)
     # tone-on-tone pressed inner panel
@@ -381,6 +496,15 @@ def build_door(side: str, sign: int, ysurf: float, bay: int, n: int):
         rounded_box(f'P{side}_door{n:02d}_louvre_blade_{k+1}', (354, 7, 7.2), (cx, yg(65.4), zz), M_BRASS_SATIN,
                     bevel=3.3, segments=3)
 
+    # Everything except the stationary frame seal and hinge bodies becomes the rotating leaf group.
+    moving = [o for o in MODEL_OBJS[start_idx:]
+              if '_shadow_gasket' not in o.name and '_hinge_' not in o.name]
+    RIG_DOORS[f'{side}_{n:02d}'] = {
+        'side': side, 'n': n, 'row': 0 if side == 'A' else 1, 'sign': sign,
+        'bay': bay, 'cx': cx, 'ysurf': ysurf, 'ysign': sign,
+        'hinge': (cx - 323.0, yg(50.0), 1750.0), 'parts': moving, 'name': f'RIG_door_{side}_{n:02d}',
+    }
+
 
 for bay in range(4):
     build_door('A', -1, 0.0, bay, bay + 1)
@@ -405,6 +529,127 @@ for side, sign, ysurf in (('A', -1, 0.0), ('B', +1, 2000.0)):
     text_mesh(f'PW_side_{side}_marque', 'A Q U A   0 8', 54, (2000, ysurf + sign * 1.0, 2828),
               '-Y' if sign < 0 else '+Y', M_TEAL_TEXT, font=F_SEGOE_SB, extrude_mm=2.0, bevel_mm=0.22,
               resolution=3, spacing=1.0)
+
+
+# ============================================================================ interactive rig helpers
+def make_pivot(name, loc_mm):
+    node = bpy.data.objects.new(name, None)
+    node.empty_display_type = 'PLAIN_AXES'
+    node.empty_display_size = 0.08
+    scene.collection.objects.link(node)
+    node.location = [v * 0.001 for v in loc_mm]
+    return node
+
+
+def attach_parts(parts, pivot):
+    bpy.context.view_layer.update()
+    inv = pivot.matrix_world.inverted()
+    for part in parts:
+        world = part.matrix_world.copy()
+        part.parent = pivot
+        part.matrix_parent_inverse = inv.copy()
+        part.matrix_world = world
+    bpy.context.view_layer.update()
+
+
+# Each door leaf becomes a child of a vertical hinge empty named RIG_door_<side>_<nn>.
+for _key, _info in RIG_DOORS.items():
+    _pivot = make_pivot(_info['name'], _info['hinge'])
+    attach_parts(_info['parts'], _pivot)
+    _info['pivot'] = _pivot
+    RIG_NODES.append(_pivot)
+
+
+# ============================================================================ cabin interiors behind the doors
+def build_cabin_interior(side, sign, ysurf, bay, n):
+    """Small jewel-box restroom visible through a real carved doorway when the leaf opens."""
+    cx = CX[bay]
+    back = -sign  # +1 for row A (inward = increasing world Y), −1 for row B
+
+    def wy(depth):
+        return ysurf + back * depth
+
+    # terrazzo-look non-slip floor tile and warm ceiling cove light
+    rounded_box(f'PW_cabin_{n:02d}_floor', (632, 850, 14), (cx, wy(440), 758.5), M_CABIN_FLOOR, bevel=7, segments=3)
+    rounded_box(f'PW_cabin_{n:02d}_ceiling_cove', (428, 52, 16), (cx, wy(248), 2727), M_WARM_LED, bevel=8, segments=3)
+    rounded_box(f'PW_cabin_{n:02d}_ceiling_cove_trim', (454, 72, 10), (cx, wy(248), 2737), M_BRASS_SATIN, bevel=8, segments=3)
+    # subtle wall-washer on the back wall above the mirror
+    rounded_box(f'PW_cabin_{n:02d}_vanity_glow', (188, 28, 14), (cx + 230, wy(858), 2170), M_WARM_LED, bevel=7, segments=3)
+
+    # compact ceramic WC, centred on the back wall
+    cylinder(f'PW_cabin_{n:02d}_wc_pedestal', 108, 230, (cx, wy(665), 875), M_CERAMIC, vertices=44, bevel=20, segments=4)
+    ellipsoid(f'PW_cabin_{n:02d}_wc_bowl', (342, 468, 250), (cx, wy(585), 1052), M_CERAMIC, segments=36, rings=20)
+    rounded_box(f'PW_cabin_{n:02d}_wc_cistern', (340, 150, 490), (cx, wy(795), 1200), M_CERAMIC, bevel=31, segments=5)
+    ellipsoid(f'PW_cabin_{n:02d}_wc_lid', (306, 410, 50), (cx, wy(568), 1180), M_CERAMIC, segments=32, rings=14)
+    rounded_box(f'PW_cabin_{n:02d}_wc_flush', (132, 18, 58), (cx, wy(716), 1335), M_BRASS, bevel=8, segments=3)
+    rounded_box(f'PW_cabin_{n:02d}_wc_flush_inset', (92, 9, 24), (cx, wy(704), 1335), M_TEAL, bevel=5, segments=3)
+
+    # hand-rinse basin, brass mixer and backlit mirror on the right-hand side
+    bx = cx + 230
+    rounded_box(f'PW_cabin_{n:02d}_basin', (164, 205, 42), (bx, wy(756), 1545), M_CERAMIC, bevel=20, segments=5)
+    ellipsoid(f'PW_cabin_{n:02d}_basin_inner', (122, 152, 15), (bx, wy(745), 1565), M_CABIN, segments=28, rings=12)
+    cylinder(f'PW_cabin_{n:02d}_tap_body', 11, 95, (bx, wy(836), 1610), M_BRASS, vertices=28, bevel=4, segments=3)
+    rounded_box(f'PW_cabin_{n:02d}_tap_spout', (17, 98, 17), (bx, wy(797), 1642), M_BRASS, bevel=7.5, segments=3)
+    rounded_box(f'PW_cabin_{n:02d}_mirror_frame', (186, 16, 420), (bx, wy(871), 1938), M_BRASS, bevel=8, segments=4)
+    rounded_box(f'PW_cabin_{n:02d}_mirror_glass', (154, 8, 382), (bx, wy(859.5), 1938), M_MIRROR, bevel=5.5, segments=3)
+    # small brass robe hook beside the entrance
+    cylinder(f'PW_cabin_{n:02d}_robe_hook', 18, 34, (cx - 270, wy(760), 1700), M_BRASS, axis='Y', vertices=28, bevel=8, segments=3)
+
+
+for bay in range(4):
+    build_cabin_interior('A', -1, 0.0, bay, bay + 1)
+    build_cabin_interior('B', +1, 2000.0, bay, bay + 5)
+
+
+# ============================================================================ retractable entry steps
+def build_step_unit(side, sign, ysurf, bay, n):
+    """Three-tier pull-out entry stair for one door. Children are parented to RIG_steps_*.
+
+    The frontend hides the RIG_steps_* subtree before first paint and slides it out of the cassette.
+    Keeping pivot scale = 1 is important: the glTF exporter must preserve the children's local transforms.
+    """
+    key = f'{side}_{n:02d}'
+    cx = CX[bay]
+    back = sign  # outward direction in world Y (+ for B, − for A)
+
+    def wy(depth):
+        return ysurf + back * depth
+
+    # Static slim graphite cassette tucked under each threshold; gives the steps a visual garage.
+    rounded_box(f'PW_step_cassette_{side}_{n:02d}', (690, 68, 50), (cx, ysurf + sign * 10.0, 711), M_GASKET,
+                bevel=13, segments=4)
+    start_idx = len(MODEL_OBJS)
+    tiers = [('lower', 540.0, 230.0, 195.0), ('middle', 335.0, 220.0, 390.0), ('upper', 135.0, 220.0, 585.0)]
+    for tier_name, s_center, depth, z in tiers:
+        s_outer = s_center + depth * 0.5
+        rounded_box(f'PW_steps_{side}_{n:02d}_{tier_name}_tread', (560, depth, 24),
+                    (cx, wy(s_center), z), M_ALLOY_DARK, bevel=9.0, segments=4)
+        rounded_box(f'PW_steps_{side}_{n:02d}_{tier_name}_nosing', (562, 20, 28),
+                    (cx, wy(s_outer - 10.0), z + 1.0), M_STEP_EDGE, bevel=9.0, segments=4)
+        for rib, frac in enumerate((-0.31, -0.155, 0.0, 0.155, 0.31), 1):
+            rounded_box(f'PW_steps_{side}_{n:02d}_{tier_name}_grip_{rib}', (504, 8, 4.2),
+                        (cx, wy(s_center + frac * depth), z + 12.0), M_STEEL, bevel=1.8, segments=2)
+        # two telescoping cantilever rails per tier (dark anodised alloy)
+        s_arm_center = (s_outer + 4.0) * 0.5
+        arm_len = s_outer - 4.0
+        for rail, dx in (('l', -247.0), ('r', 247.0)):
+            rounded_box(f'PW_steps_{side}_{n:02d}_{tier_name}_rail_{rail}', (27, arm_len, 30),
+                        (cx + dx, wy(s_arm_center), z - 25.0), M_ALLOY_DARK, bevel=9.0, segments=3)
+
+    parts = [o for o in MODEL_OBJS[start_idx:]]
+    pivot = make_pivot(f'RIG_steps_{side}_{n:02d}', (cx, ysurf, 700.0))
+    attach_parts(parts, pivot)
+    RIG_STEPS[key] = {
+        'side': side, 'n': n, 'row': 0 if side == 'A' else 1, 'sign': sign,
+        'bay': bay, 'cx': cx, 'ysurf': ysurf, 'name': pivot.name, 'pivot': pivot,
+        'parts': parts, 'travel_mm': 360.0,
+    }
+    RIG_NODES.append(pivot)
+
+
+for bay in range(4):
+    build_step_unit('A', -1, 0.0, bay, bay + 1)
+    build_step_unit('B', +1, 2000.0, bay, bay + 5)
 
 
 # ============================================================================ wheels, tyres and fenders
@@ -446,11 +691,17 @@ def build_wheel(ax: float, wy: float, idx: str, outdir: int):
 for ai, ax in enumerate(AXLES, 1):
     for wi, wy in enumerate(WHEEL_YC):
         side = 'A' if wi == 0 else 'B'
-        build_wheel(ax, wy, f'{ai}_{side}', -1 if wi == 0 else +1)
-        ylo = wy - 116 if wi == 0 else wy - 116
-        rounded_box(f'PW_fender_{ai}_{side}', (716, 232, 60), (ax, wy, 625), M_ROOF, bevel=29, segments=6)
-        # discreet dark stay between wheel arch and floor
-        rounded_box(f'PW_fender_stay_{ai}_{side}', (55, 62, 74), (ax, wy, 676), M_CHASSIS, bevel=14, segments=3)
+        outdir = -1 if wi == 0 else +1
+        build_wheel(ax, wy, f'{ai}_{side}', outdir)
+        # Sculpted petrol-enamel wheel arches: a soft squircle sweep hugging each tyre,
+        # finished with a fine satin-champagne brass pinstripe on the outboard shoulder.
+        arch_y = wy + outdir * 100.0
+        arc_moulding(f'PW_wheel_arch_{ai}_{side}', M_TEAL, ax=ax, wz=298.0, radius=335.0,
+                     radial_half=35.0, width_half=110.0, y_center=arch_y, start_deg=-15.0, end_deg=195.0,
+                     n_theta=84, n_phi=22, power=2.45)
+        arc_moulding(f'PW_wheel_arch_pinstripe_{ai}_{side}', M_BRASS, ax=ax, wz=298.0, radius=335.0,
+                     radial_half=6.0, width_half=5.2, y_center=arch_y + outdir * 106.6, start_deg=-9.0,
+                     end_deg=189.0, n_theta=78, n_phi=12, power=2.0)
 
 # axle tubes
 for i, ax in enumerate(AXLES, 1):
@@ -567,11 +818,49 @@ for i, ly in enumerate((95.0, 1905.0), 1):
 
 
 # ============================================================================ export only the model objects
-MODEL_OBJS[:] = [o for o in MODEL_OBJS if o is not None and o.name in bpy.data.objects]
-print(f'MODEL OBJECTS: {len(MODEL_OBJS)}')
+# Merge for an efficient web draw graph: keep the 16 animated pivots intact, but collapse
+# their children into one multi-material mesh per door / per stair. Static geometry becomes
+# one further mesh. The master goes from ~700 separate nodes to 17 meshes + 16 pivots.
+def join_group(name, objs):
+    if len(objs) == 1:
+        objs[0].name = name
+        return objs[0]
+    bpy.ops.object.select_all(action='DESELECT')
+    for obj in objs:
+        obj.select_set(True)
+    bpy.context.view_layer.objects.active = objs[0]
+    bpy.ops.object.join()
+    joined = bpy.context.view_layer.objects.active
+    joined.name = name
+    return joined
+
+
+for _obj in list(MODEL_OBJS):
+    if len(_obj.modifiers):
+        apply_modifiers(_obj)
+
+_animated_names = set()
+for _info in RIG_DOORS.values():
+    _animated_names.update(o.name for o in _info['parts'])
+for _info in RIG_STEPS.values():
+    _animated_names.update(o.name for o in _info['parts'])
+_static_parts = [o for o in MODEL_OBJS if o.name not in _animated_names]
+_final_meshes = [join_group('PW_AQUA08_static_body', _static_parts)]
+for _key, _info in RIG_DOORS.items():
+    _joined = join_group(f'PW_doorleaf_{_key}', _info['parts'])
+    _info['parts'] = [_joined]
+    _final_meshes.append(_joined)
+for _key, _info in RIG_STEPS.items():
+    _joined = join_group(f'PW_stepset_{_key}', _info['parts'])
+    _info['parts'] = [_joined]
+    _final_meshes.append(_joined)
+MODEL_OBJS[:] = [o for o in _final_meshes if o is not None and o.name in bpy.data.objects]
+
+RIG_NODES[:] = [o for o in RIG_NODES if o is not None and o.name in bpy.data.objects]
+print(f'MODEL OBJECTS: {len(MODEL_OBJS)} meshes + {len(RIG_NODES)} rig pivots')
 # Deselect everything, select only model geometry, keep one active object for the exporter context.
 bpy.ops.object.select_all(action='DESELECT')
-for o in MODEL_OBJS:
+for o in MODEL_OBJS + RIG_NODES:
     o.select_set(True)
 bpy.context.view_layer.objects.active = MODEL_OBJS[0]
 bpy.context.view_layer.update()
@@ -581,6 +870,7 @@ scene['asset_name'] = 'AQUA 08 — toilet trailer TP-4208, website exterior visu
 scene['nominal_body_mm'] = '4000 x 2000 x 3000'
 scene['nominal_overall_length_mm'] = '5220'
 scene['note'] = 'Artistic exterior visualisation based on technical proposal TP-4208. Not for manufacturing.'
+scene['interactivity'] = 'RIG_door_* pivots rotate about local vertical axis; RIG_steps_* slide outwards. Frontend drives hinges and steps.'
 
 export_kwargs = dict(
     filepath=str(OUT), export_format='GLB', use_selection=True, export_apply=True, export_yup=True,
