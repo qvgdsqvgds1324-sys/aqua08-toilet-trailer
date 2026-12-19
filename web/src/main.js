@@ -487,9 +487,9 @@ function setupDoorInteractions() {
   canvas.addEventListener('pointerup', (event) => {
     if (!pressOrigin || pressOrigin.id !== event.pointerId) return;
     const distance = Math.hypot(event.clientX - pressOrigin.x, event.clientY - pressOrigin.y);
-    const elapsed = performance.now() - pressOrigin.t;
     pressOrigin = null;
-    if (distance > 7 || elapsed > 700) return;
+    // A press-and-release in place is a click even if a slow device took a while to deliver it.
+    if (distance > 7) return;
     const key = pickDoor(event.clientX, event.clientY);
     if (key) {
       toggleDoor(key);
