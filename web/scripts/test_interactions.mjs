@@ -82,11 +82,35 @@ const front = await clickPreset('front', 'state-front.png');
 check('preset "Фасад" moves camera and sets active view', front.state.activePreset === 'front' && front.state.tween === null, `camera ${front.cam.position.map((v) => v.toFixed(2)).join(', ')}`);
 const rear = await clickPreset('rear', 'state-rear.png');
 check('preset "Корма" moves camera to reverse side', rear.state.activePreset === 'rear' && rear.cam.position[0] < rear.cam.target[0] - 1, `camera ${rear.cam.position.map((v) => v.toFixed(2)).join(', ')}`);
+const roof = await clickPreset('roof', 'state-roof.png');
+check('preset "Кровля" shows the solar array from above', roof.state.activePreset === 'roof' && roof.cam.position[1] > roof.cam.target[1] + 4, `camera ${roof.cam.position.map((v) => v.toFixed(2)).join(', ')}`);
+await page.locator('.hotspot[data-spot="solar"]').hover();
+await page.waitForFunction(() => {
+  const el = document.querySelector('.hotspot[data-spot="solar"] .hotspot__label');
+  const s = getComputedStyle(el);
+  return s.opacity === '1' && s.visibility === 'visible';
+}, null, { timeout: 8000 });
+const solarTip = await page.locator('.hotspot[data-spot="solar"] .hotspot__label').innerText();
+check('solar hotspot reveals its caption', solarTip.includes('Солнечная кровля') && solarTip.includes('4 панели'), solarTip.replace(/\n/g, ' / '));
+await page.screenshot({ path: path.join(out, 'state-roof-solar-tip.png') });
+await page.mouse.move(720, 150);
+await pause(250);
 await page.locator('#btn-reset').click();
 await page.waitForFunction(() => window.__AQUA__.state.tween === null, null, { timeout: 12000 });
 await pause(400);
 const reset = await page.evaluate(() => ({ cam: window.__AQUA__.getCamera(), state: { ...window.__AQUA__.state }, active: Array.from(document.querySelectorAll('.segmented button.is-active')).map((b) => b.dataset.view) }));
 check('reset returns to the hero view', reset.state.activePreset === 'hero' && reset.active.join(',') === 'hero' && reset.cam.position[0] > reset.cam.target[0] + 2, `camera ${reset.cam.position.map((v) => v.toFixed(2)).join(', ')}`);
+await page.locator('.hotspot[data-spot="fairing"]').hover();
+await page.waitForFunction(() => {
+  const el = document.querySelector('.hotspot[data-spot="fairing"] .hotspot__label');
+  const s = getComputedStyle(el);
+  return s.opacity === '1' && s.visibility === 'visible';
+}, null, { timeout: 8000 });
+const fairingTip = await page.locator('.hotspot[data-spot="fairing"] .hotspot__label').innerText();
+check('drawbar overlay hotspot reveals its caption', fairingTip.includes('Накладка на дышло') && fairingTip.includes('латунь'), fairingTip.replace(/\n/g, ' / '));
+await page.screenshot({ path: path.join(out, 'state-fairing-tip.png') });
+await page.mouse.move(720, 150);
+await pause(250);
 
 // toggling on from the small control makes the camera orbit again
 await page.locator('#btn-spin-small').click();

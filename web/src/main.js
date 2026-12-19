@@ -34,14 +34,16 @@ const AUTO_ORBIT_SPEED = 0.135;
 
 // Camera presets share one target. Only the view vector changes.
 const PRESETS = {
-  hero: { dir: new THREE.Vector3(0.43, 0.315, 0.845).normalize() },
+  hero: { dir: new THREE.Vector3(0.405, 0.405, 0.821).normalize() },
   front: { dir: new THREE.Vector3(0.77, 0.18, 0.612).normalize() },
   rear: { dir: new THREE.Vector3(-0.69, 0.265, 0.672).normalize() },
+  roof: { dir: new THREE.Vector3(0.24, 0.82, 0.52).normalize() },
 };
 const PRESET_MARGINS = {
-  hero: [0.925, 0.82],
+  hero: [0.925, 0.83],
   front: [0.91, 0.84],
   rear: [0.925, 0.82],
+  roof: [0.91, 0.84],
 };
 
 // Three.js is Y-up; the Blender/GLB exporter maps Blender (x, y, z) to (x, z, -y).
@@ -58,6 +60,16 @@ const HOTSPOTS = {
     // top-right corner of the enamel plaque, clear of the lettering
     position: new THREE.Vector3(4.043, 2.503, -1.515),
     normal: new THREE.Vector3(1, 0, 0),
+  },
+  solar: {
+    // front-left PV module near the camera side of the roof (Blender x 2890, y 500 → three z −500)
+    position: new THREE.Vector3(2.890, 3.036, -0.665),
+    normal: new THREE.Vector3(0, 1, 0),
+  },
+  fairing: {
+    // crest of the petrol-enamel aerodynamic overlay on the A-frame, camera side of the spine
+    position: new THREE.Vector3(4.300, 0.762, -0.885),
+    normal: new THREE.Vector3(0, 0.9, 0.42).normalize(),
   },
 };
 

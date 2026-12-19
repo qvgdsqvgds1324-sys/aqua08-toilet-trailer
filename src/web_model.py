@@ -97,6 +97,22 @@ M_DISPLAY = make_mat('PW20_Smoked_Display', '#07161A', metallic=0.18, rough=0.09
 M_MINT_DIGITS = make_mat('PW21_Display_Mint', '#8DF4D9', metallic=0.0, rough=0.3, emission_hex='#7CFFE2', emission=1.8)
 M_REFLECTOR = make_mat('PW22_Ruby_Reflector', '#9B1514', metallic=0.18, rough=0.18, coat=0.55)
 
+# Monocrystalline photovoltaic laminate: one 1024 × 540 texture for the four roof modules.
+SOLAR_TEX = ROOT / 'assets' / 'solar_cells.png'
+M_SOLAR = make_mat('PW23_Monocrystalline_PV', '#0B203C', metallic=0.07, rough=0.28, coat=0.2, coat_rough=0.08, specular=0.38)
+if SOLAR_TEX.exists():
+    _solar_image = bpy.data.images.load(str(SOLAR_TEX), check_existing=True)
+    _solar_image.colorspace_settings.name = 'sRGB'
+    _solar_nodes = M_SOLAR.node_tree.nodes
+    _solar_bsdf = _solar_nodes.get('Principled BSDF')
+    _solar_tex = _solar_nodes.new('ShaderNodeTexImage')
+    _solar_tex.name = 'PV_layers_10x6'
+    _solar_tex.image = _solar_image
+    _solar_tex.interpolation = 'Linear'
+    _solar_tex.extension = 'EXTEND'
+    M_SOLAR.node_tree.links.new(_solar_tex.outputs['Color'], _solar_bsdf.inputs['Base Color'])
+    M_SOLAR['pv_texture'] = 'assets/solar_cells.png'
+
 
 # ---------------------------------------------------------------------------- geometry helpers
 def _finish(obj, material, *, smooth=True, weighted=False, name=None):
@@ -163,6 +179,64 @@ def sphere(name, radius_mm, loc_mm, material, segments=32, rings=16):
     obj = bpy.context.active_object
     obj.name = name
     return _finish(obj, material, smooth=True)
+
+
+def _catmull(p0, p1, p2, p3, t):
+    return 0.5 * ((2 * p1) + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t
+                  + (-p0 + 3 * p1 - 3 * p2 + p3) * t * t * t)
+
+
+def _dense_stations(stations, sub):
+    rings = []
+    for i in range(len(stations) - 1):
+        p0 = stations[max(0, i - 1)]
+        p1 = stations[i]
+        p2 = stations[i + 1]
+        p3 = stations[min(len(stations) - 1, i + 2)]
+        for k in range(sub):
+            t = k / sub
+            vals = [_catmull(p0[d], p1[d], p2[d], p3[d], t) for d in range(4)]
+            rings.append(vals)
+    rings.append(list(stations[-1]))
+    return rings
+
+
+def lofted_shell(name, stations, material, *, n_theta=48, sub=5, power=2.25, center_y=1000.0):
+    """Smooth closed fairing lofted through (x, half_width, z_bottom, z_top) stations in mm.
+
+    Stations are interpolated with a Catmull–Rom spline so glossy reflections flow along the
+    aerodynamic cover instead of showing hard bands. Ring winding is chosen outward-facing.
+    """
+    rings = _dense_stations(stations, sub)
+    verts = []
+    for x, hw, zb, zt in rings:
+        hw = max(1.0, hw)
+        zt = max(zb + 1.5, zt)
+        zc = (zb + zt) * 0.5
+        hh = (zt - zb) * 0.5
+        for j in range(n_theta):
+            a = 2.0 * math.pi * j / n_theta
+            ca, sa = math.cos(a), math.sin(a)
+            yy = center_y + hw * math.copysign(abs(ca) ** (2.0 / power), ca)
+            zz = zc + hh * math.copysign(abs(sa) ** (2.0 / power), sa)
+            verts.append((x * 0.001, yy * 0.001, zz * 0.001))
+    faces = []
+    for i in range(len(rings) - 1):
+        for j in range(n_theta):
+            j2 = (j + 1) % n_theta
+            faces.append((i * n_theta + j, i * n_theta + j2, (i + 1) * n_theta + j2, (i + 1) * n_theta + j))
+    faces.append(tuple(reversed(range(n_theta))))  # rear cap
+    faces.append(tuple((len(rings) - 1) * n_theta + j for j in range(n_theta)))  # front cap
+    mesh = bpy.data.meshes.new(name + '_mesh')
+    mesh.from_pydata(verts, [], faces)
+    mesh.update()
+    obj = bpy.data.objects.new(name, mesh)
+    scene.collection.objects.link(obj)
+    obj = _finish(obj, material, smooth=True, weighted=False)
+    # keep caps flat; the long lofted skin stays perfectly smooth
+    obj.data.polygons[-1].use_smooth = False
+    obj.data.polygons[-2].use_smooth = False
+    return obj
 
 
 def R_for_normal(normal: str) -> Matrix:
@@ -232,12 +306,28 @@ rounded_box('PW_roof_brass_reveal', (4014, 2014, 22), (2000, 1000, 2897), M_BRAS
 for side, y_c in (('A', -11.0), ('B', 2011.0)):
     rounded_box(f'PW_lower_skirt_{side}', (3900, 42, 70), (2000, y_c, 742), M_GASKET, bevel=18, segments=4)
 
-# Flush roof skylight pods — two restrained detail jewels visible in the 360° view.
-for i, rx in enumerate((1180.0, 2820.0), 1):
-    rounded_box(f'PW_roof_skylight_frame_{i}', (486, 300, 16), (rx, 1000, 3003), M_BRASS, bevel=18, segments=4)
-    rounded_box(f'PW_roof_skylight_glass_{i}', (450, 264, 19), (rx, 1000, 3011), M_GLASS, bevel=20, segments=5)
-    # tiny brushed latch on the longerons side of the pod
-    rounded_box(f'PW_roof_skylight_latch_{i}', (84, 14, 9), (rx, 874, 3018), M_BRASS, bevel=4, segments=2)
+# Roof photovoltaic array — four framed monocrystalline modules in a symmetric 2 × 2 field.
+# Frames are satin titanium; the laminate is a single shared texture (10 × 6 half-cut cells).
+PV_FRAME_W, PV_FRAME_D = 1720.0, 930.0
+PV_FRAME_Z = 3018.0
+PV_TOP_Z = PV_FRAME_Z + 15.0
+for pi, (pvx, pvy) in enumerate(((1110.0, 500.0), (1110.0, 1500.0), (2890.0, 500.0), (2890.0, 1500.0)), 1):
+    rounded_box(f'PW_pv_{pi:02d}_frame', (PV_FRAME_W, PV_FRAME_D, 30), (pvx, pvy, PV_FRAME_Z), M_STEEL,
+                bevel=11, segments=4)
+    # tiny dark elastomer seat under the frame reads as a shadow gap above the roof crown
+    rounded_box(f'PW_pv_{pi:02d}_bed', (PV_FRAME_W - 30, PV_FRAME_D - 30, 8), (pvx, pvy, 3001.5), M_GASKET,
+                bevel=10, segments=3)
+    # thin laminate plane, inset 24 mm from the frame on every side; UVs cover the full texture
+    bpy.ops.mesh.primitive_plane_add(size=1.0, location=(pvx * 0.001, pvy * 0.001, (PV_TOP_Z + 1.8) * 0.001))
+    lam = bpy.context.active_object
+    lam.name = f'PW_pv_{pi:02d}_laminate'
+    lam.scale = ((PV_FRAME_W - 48.0) * 0.001, (PV_FRAME_D - 48.0) * 0.001, 1.0)
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    _finish(lam, M_SOLAR, smooth=False, weighted=False)
+    # four neat champagne mid-edge mounting clamps per module, pressing the frame to the roof rails
+    for k, (dx, dy) in enumerate(((-842, 0), (842, 0), (0, -448), (0, 448)), 1):
+        rounded_box(f'PW_pv_{pi:02d}_clamp_{k}', (44, 52, 16), (pvx + dx, pvy + dy, PV_TOP_Z + 3), M_BRASS_SATIN,
+                    bevel=7, segments=3)
 
 
 # ============================================================================ doors
@@ -383,6 +473,39 @@ for j, fy in enumerate((580.0, 1420.0)):
     ang = math.atan2(dv.y, dv.x)
     rounded_box(f'PW_drawbar_beam_{j+1}', (length, 96, 100), (mid.x, mid.y, 605), M_CHASSIS, bevel=28, segments=5,
                 rot=(0.0, 0.0, ang))
+
+# Aerodynamic front-drawbar overlay (“накладка на дышло”): a sculpted petrol-enamel fairing
+# with a champagne brass dorsal spine. It starts flush against the front wall and tapers just
+# before the jockey stem, so the coupling, jockey wheel and forward A-frame stay fully readable.
+FAIRING_STATIONS = [
+    (3975.0, 330.0, 625.0, 698.0),
+    (4015.0, 352.0, 620.0, 726.0),
+    (4130.0, 343.0, 617.0, 750.0),
+    (4255.0, 312.0, 618.0, 766.0),
+    (4375.0, 267.0, 622.0, 767.0),
+    (4475.0, 211.0, 628.0, 753.0),
+    (4545.0, 158.0, 634.0, 731.0),
+    (4590.0, 102.0, 640.0, 708.0),
+    (4618.0, 22.0, 650.0, 667.0),
+]
+FAIRING_RINGS = _dense_stations(FAIRING_STATIONS, 6)
+lofted_shell('PW_drawbar_fairing', FAIRING_STATIONS, M_TEAL, n_theta=56, sub=6, power=2.35)
+
+
+def _fairing_top(x):
+    for a, b in zip(FAIRING_RINGS[:-1], FAIRING_RINGS[1:]):
+        if a[0] <= x <= b[0]:
+            t = (x - a[0]) / (b[0] - a[0])
+            return a[3] * (1 - t) + b[3] * t
+    return FAIRING_RINGS[-1][3]
+
+
+spine_stations = []
+for sx in range(4055, 4521, 18):
+    tz = _fairing_top(float(sx))
+    spine_stations.append((float(sx), 10.5, tz - 3.0, tz + 4.8))
+lofted_shell('PW_drawbar_fairing_brass_spine', spine_stations, M_BRASS, n_theta=18, sub=1, power=2.0)
+
 # front cross-tube / stiffener, polished coupler neck and ball head
 rounded_box('PW_drawbar_front_member', (92, 1000, 112), (3700, 1000, 601), M_CHASSIS, bevel=25, segments=4)
 rounded_box('PW_drawbar_coupler_neck', (202, 88, 82), (5078, 1000, 609), M_CHASSIS, bevel=27, segments=4)
@@ -462,7 +585,7 @@ scene['note'] = 'Artistic exterior visualisation based on technical proposal TP-
 export_kwargs = dict(
     filepath=str(OUT), export_format='GLB', use_selection=True, export_apply=True, export_yup=True,
     export_materials='EXPORT', export_cameras=False, export_lights=False, export_animations=False,
-    export_extras=True, export_texcoords=False, export_tangents=False, export_attributes=False,
+    export_extras=True, export_texcoords=True, export_tangents=False, export_attributes=False,
 )
 try:
     bpy.ops.export_scene.gltf(**export_kwargs)
