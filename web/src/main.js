@@ -29,8 +29,14 @@ if (params.get('poster') === '1') document.documentElement.classList.add('poster
 const MODEL_URL = `${import.meta.env.BASE_URL}models/aqua08.glb`;
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
+const X_AXIS = new THREE.Vector3(1, 0, 0);
 const DOOR_OPEN_DEG = 92;
 const DOOR_ZOOM_MAX = 0.16;
+// Three-rung steel ladders: slide 600 mm out of the sill, then swing down from the inboard
+// folded pose. Geometry rests at atan2(570,105)=79.57° below outward horizontal; folding to
+// the inboard horizontal therefore takes 180−79.57=100.43°.
+const LADDER_TRAVEL_M = 0.60;
+const LADDER_FOLD_DEG = 100.43;
 const MARGIN_X = 0.925;
 const MARGIN_Y = 0.82;
 const HOME_MARGIN_X = 0.925;
@@ -106,7 +112,7 @@ let resumeAt = 0;
 let lastFrameTime = 0;
 let resizeRaf = 0;
 let hotspotElements = {};
-const rig = { doors: new Map(), steps: new Map(), lights: [] };
+const rig = { doors: new Map(), steps: new Map(), ladders: new Map(), lights: [] };
 const raycaster = new THREE.Raycaster();
 const pointerNdc = new THREE.Vector2();
 const tmpQuat = new THREE.Quaternion();
@@ -281,7 +287,7 @@ function clearActivePreset() {
   updatePresetUI();
 }
 
-// ------------------------------------------------------------------ doors, cabins & pull-out steps
+// ------------------------------------------------------------------ doors, cabins & pull-out folding ladders
 function smooth01(value) {
   const t = Math.min(1, Math.max(0, value));
   return t * t * (3 - 2 * t);
@@ -312,6 +318,14 @@ function setupInteractiveRig() {
       // Collapse the hidden stair before Box3 measures the closed model, so the hero framing
       // fits the actual road-going silhouette rather than the deployed steps.
       object.scale.setScalar(0);
+    } else if (object.name.startsWith('RIG_ladder_')) {
+      const key = object.name.slice('RIG_ladder_'.length);
+      rig.ladders.set(key, {
+        node: object,
+        restQuaternion: object.quaternion.clone(),
+        sign: key.startsWith('A_') ? -1 : 1,
+        foldDeg: LADDER_FOLD_DEG,
+      });
     }
   });
   // Two shared warm point lights (one per trailer side) follow the barycentre of the open
@@ -389,17 +403,27 @@ function updateDoors(dt) {
 
     const steps = rig.steps.get(door.key);
     if (steps) {
-      if (door.progress <= 0.002) {
+      const ladder = rig.ladders.get(door.key);
+      if (door.progress <= 0.015) {
         steps.node.visible = false;
         steps.node.scale.setScalar(0);
         steps.node.position.copy(steps.restPosition);
       } else {
         steps.node.visible = true;
         steps.node.scale.setScalar(1);
-        // Whole three-tier stair slides out of the body; the closed pose is 360 mm deeper inside.
-        const slide = 1 - smooth01((door.progress - 0.025) / 0.555);
+        // The carriage telescopes 600 mm out of the sill, carrying the folded ladder with it.
+        const slide = 1 - smooth01((door.progress - 0.025) / 0.52);
         steps.node.position.copy(steps.restPosition);
-        steps.node.position.z += door.sign * 0.36 * slide;
+        steps.node.position.z += door.sign * LADDER_TRAVEL_M * slide;
+      }
+      if (ladder) {
+        // Once the tray is out, the ladder swings down about its axle from the inboard folded
+        // pose; the reverse easing folds it back up before the carriage retracts.
+        const unfold = smooth01((door.progress - 0.215) / 0.605);
+        const foldAngleDeg = -door.sign * LADDER_FOLD_DEG * (1 - unfold);
+        ladder.foldDeg = Math.abs(foldAngleDeg);
+        tmpQuat.setFromAxisAngle(X_AXIS, THREE.MathUtils.degToRad(foldAngleDeg));
+        ladder.node.quaternion.copy(ladder.restQuaternion).multiply(tmpQuat);
       }
     }
     const cabinX = [0.5225, 1.5075, 2.4925, 3.4775][(door.n - 1) % 4];
@@ -740,6 +764,7 @@ function onModelLoaded(gltf) {
       target: door.target,
       stepsVisible: rig.steps.get(door.key)?.node.visible ?? false,
       stepsZ: rig.steps.get(door.key)?.node.position.z ?? null,
+      ladderFoldDeg: rig.ladders.get(door.key)?.foldDeg ?? null,
     })),
     getDoorZoom: () => doorZoom,
     getCamera: () => ({ position: camera.position.toArray(), target: controls.target.toArray(), fov: camera.fov }),

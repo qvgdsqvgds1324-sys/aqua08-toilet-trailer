@@ -119,8 +119,12 @@ M_CABIN_FLOOR = make_mat('PW25_Terrazzo_Graphite', '#22373A', metallic=0.12, rou
 M_CERAMIC = make_mat('PW26_Warm_Ceramic', '#F3F0E7', metallic=0.0, rough=0.14, coat=0.58, coat_rough=0.055, specular=0.52)
 M_WARM_LED = make_mat('PW27_Warm_Cove_LED', '#FFE4AF', metallic=0.0, rough=0.3, coat=0.1,
                       emission_hex='#FFD08A', emission=2.8)
-M_STEP_EDGE = make_mat('PW28_Satin_Step_Nosing', '#C7B181', metallic=0.78, rough=0.27, coat=0.15)
 M_MIRROR = make_mat('PW29_Polished_Mirror', '#E8F1F0', metallic=0.93, rough=0.055, coat=0.55, coat_rough=0.03)
+# Blue-grey galvanised steel pull-out ladder, styled after the customer's reference photo.
+M_STEP_FRAME = make_mat('PW30_BlueGrey_Steel_Ladder', '#526C7A', metallic=0.72, rough=0.31, coat=0.24, coat_rough=0.14, specular=0.5)
+M_STEP_TREAD = make_mat('PW31_Galvanised_Perforated_Tread', '#627E8C', metallic=0.58, rough=0.32, coat=0.12, coat_rough=0.16, specular=0.5)
+M_STEP_PERF = make_mat('PW32_Tread_Perforations', '#14252C', metallic=0.25, rough=0.48, coat=0.08)
+M_STEP_PIN = make_mat('PW33_Brushed_Steel_Pin', '#B8C5C8', metallic=0.88, rough=0.21, coat=0.2)
 
 RIG_DOORS: dict[str, dict] = {}
 RIG_STEPS: dict[str, dict] = {}
@@ -204,6 +208,17 @@ def ellipsoid(name, dims_mm, loc_mm, material, *, segments=32, rings=18):
     obj.scale = [v * 0.0005 for v in dims_mm]
     bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
     return _finish(obj, material, smooth=True, weighted=False)
+
+
+def oval_inset(name, width_mm, depth_mm, loc_mm, material, *, vertices=14):
+    """Flat dark oval sitting just above a tread face — reads as a punched anti-slip hole."""
+    bpy.ops.mesh.primitive_circle_add(vertices=vertices, radius=1.0, fill_type='NGON',
+                                     location=[v * 0.001 for v in loc_mm])
+    obj = bpy.context.active_object
+    obj.name = name
+    obj.scale = (width_mm * 0.0005, depth_mm * 0.0005, 1.0)
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    return _finish(obj, material, smooth=False, weighted=False)
 
 
 def apply_modifiers(obj):
@@ -603,48 +618,88 @@ for bay in range(4):
 
 # ============================================================================ retractable entry steps
 def build_step_unit(side, sign, ysurf, bay, n):
-    """Three-tier pull-out entry stair for one door. Children are parented to RIG_steps_*.
+    """Blue-grey steel pull-out folding ladder per door, styled after the supplied photo.
 
-    The frontend hides the RIG_steps_* subtree before first paint and slides it out of the cassette.
-    Keeping pivot scale = 1 is important: the glTF exporter must preserve the children's local transforms.
+    Two nested box-section rails slide out of a graphite cassette under the sill. At their
+    outboard end a transverse axle carries a three-rung ladder: thick rectangular side
+    stringers and light galvanised tread plates with staggered rows of dark oval perforations.
+    In the rig RIG_steps_* translates the sliding carriage and RIG_ladder_* is its hinged child,
+    so the page can fold the ladder up for stowage and swing it down after the slide extends.
     """
     key = f'{side}_{n:02d}'
     cx = CX[bay]
-    back = sign  # outward direction in world Y (+ for B, − for A)
 
     def wy(depth):
-        return ysurf + back * depth
+        return ysurf + sign * depth
 
-    # Static slim graphite cassette tucked under each threshold; gives the steps a visual garage.
-    rounded_box(f'PW_step_cassette_{side}_{n:02d}', (690, 68, 50), (cx, ysurf + sign * 10.0, 711), M_GASKET,
-                bevel=13, segments=4)
+    # Static slim graphite cassette tucked under the threshold; the ladder carriage emerges from it.
+    rounded_box(f'PW_step_cassette_{side}_{n:02d}', (700, 72, 54), (cx, ysurf + sign * 10.0, 709), M_GASKET,
+                bevel=14, segments=4)
+
+    # ---- sliding carriage: telescoping rectangular rails and hinge cheeks -----------------
     start_idx = len(MODEL_OBJS)
-    tiers = [('lower', 540.0, 230.0, 195.0), ('middle', 335.0, 220.0, 390.0), ('upper', 135.0, 220.0, 585.0)]
-    for tier_name, s_center, depth, z in tiers:
-        s_outer = s_center + depth * 0.5
-        rounded_box(f'PW_steps_{side}_{n:02d}_{tier_name}_tread', (560, depth, 24),
-                    (cx, wy(s_center), z), M_ALLOY_DARK, bevel=9.0, segments=4)
-        rounded_box(f'PW_steps_{side}_{n:02d}_{tier_name}_nosing', (562, 20, 28),
-                    (cx, wy(s_outer - 10.0), z + 1.0), M_STEP_EDGE, bevel=9.0, segments=4)
-        for rib, frac in enumerate((-0.31, -0.155, 0.0, 0.155, 0.31), 1):
-            rounded_box(f'PW_steps_{side}_{n:02d}_{tier_name}_grip_{rib}', (504, 8, 4.2),
-                        (cx, wy(s_center + frac * depth), z + 12.0), M_STEEL, bevel=1.8, segments=2)
-        # two telescoping cantilever rails per tier (dark anodised alloy)
-        s_arm_center = (s_outer + 4.0) * 0.5
-        arm_len = s_outer - 4.0
-        for rail, dx in (('l', -247.0), ('r', 247.0)):
-            rounded_box(f'PW_steps_{side}_{n:02d}_{tier_name}_rail_{rail}', (27, arm_len, 30),
-                        (cx + dx, wy(s_arm_center), z - 25.0), M_ALLOY_DARK, bevel=9.0, segments=3)
+    for rail, dx in (('l', -214.0), ('r', 214.0)):
+        # outer guide sleeve
+        rounded_box(f'PW_steps_{key}_rail_{rail}_sleeve', (54, 410, 54),
+                    (cx + dx, wy(185.0), 704.0), M_STEP_FRAME, bevel=15.0, segments=4)
+        # inner telescoping rail, a lighter galvanised finish
+        rounded_box(f'PW_steps_{key}_rail_{rail}_slide', (40, 284, 40),
+                    (cx + dx, wy(470.0), 700.0), M_STEP_TREAD, bevel=11.0, segments=4)
+        # outboard hinge cheek
+        rounded_box(f'PW_steps_{key}_hinge_cheek_{rail}', (70, 90, 68),
+                    (cx + dx, wy(582.0), 678.0), M_STEP_FRAME, bevel=17.0, segments=4)
+    # hinge axle + subtle brass end plugs tie the steel ladder into the AQUA palette
+    HINGE_S, HINGE_Z = 590.0, 646.0
+    DROP_MM, OUT_SHIFT_MM = 570.0, 105.0
+    LADDER_LEN = math.hypot(DROP_MM, OUT_SHIFT_MM)
+    cylinder(f'PW_steps_{key}_hinge_axle', 19.0, 484.0, (cx, wy(HINGE_S), HINGE_Z), M_STEP_PIN,
+             axis='X', vertices=48, bevel=6.0, segments=3)
+    for plug, dx in (('l', -248.0), ('r', 248.0)):
+        cylinder(f'PW_steps_{key}_hinge_plug_{plug}', 24.0, 13.0, (cx + dx, wy(HINGE_S), HINGE_Z),
+                 M_BRASS_SATIN, axis='X', vertices=36, bevel=4.0, segments=3)
+    carriage_parts = [o for o in MODEL_OBJS[start_idx:]]
 
-    parts = [o for o in MODEL_OBJS[start_idx:]]
-    pivot = make_pivot(f'RIG_steps_{side}_{n:02d}', (cx, ysurf, 700.0))
-    attach_parts(parts, pivot)
+    # ---- hanging ladder frame, authored in its fully deployed pose ------------------------
+    start_ladder = len(MODEL_OBJS)
+    # rectangular side stringers follow the slightly outward-raked ladder plane
+    ladder_center_d = 270.0
+    rail_beta = math.atan2(-DROP_MM, sign * OUT_SHIFT_MM)
+    rail_s = HINGE_S + OUT_SHIFT_MM * ladder_center_d / LADDER_LEN
+    rail_z = HINGE_Z - DROP_MM * ladder_center_d / LADDER_LEN
+    for stringer, dx in (('l', -224.0), ('r', 224.0)):
+        rounded_box(f'PW_steps_{key}_stringer_{stringer}', (44, 592, 62),
+                    (cx + dx, wy(rail_s), rail_z), M_STEP_FRAME,
+                    bevel=13.0, segments=5, rot=(rail_beta, 0.0, 0.0))
+
+    # three horizontal galvanised tread plates with staggered punched anti-slip ovals
+    rungs = [('upper', 130.0), ('middle', 305.0), ('lower', 480.0)]
+    for rung_name, d in rungs:
+        s_rung = HINGE_S + OUT_SHIFT_MM * d / LADDER_LEN
+        z_rung = HINGE_Z - DROP_MM * d / LADDER_LEN
+        rounded_box(f'PW_steps_{key}_tread_{rung_name}', (460, 104, 20),
+                    (cx, wy(s_rung), z_rung), M_STEP_TREAD, bevel=7.0, segments=4)
+        for row, y_off in enumerate((-32.0, 0.0, 32.0)):
+            xs = [(-160.0 + i * 40.0) for i in range(9)] if row == 1 else [(-180.0 + i * 40.0) for i in range(10)]
+            for col, x_off in enumerate(xs, 1):
+                oval_inset(f'PW_steps_{key}_perf_{rung_name}_{row}_{col:02d}', 18.0, 24.0,
+                           (cx + x_off, wy(s_rung + y_off), z_rung + 11.4), M_STEP_PERF, vertices=14)
+    ladder_parts = [o for o in MODEL_OBJS[start_ladder:]]
+
+    # carriage pivot translates outward; hinged ladder pivot is nested below it
+    carriage_pivot = make_pivot(f'RIG_steps_{key}', (cx, ysurf, 700.0))
+    attach_parts(carriage_parts, carriage_pivot)
+    ladder_pivot = make_pivot(f'RIG_ladder_{key}', (cx, wy(HINGE_S), HINGE_Z))
+    attach_parts(ladder_parts, ladder_pivot)
+    attach_parts([ladder_pivot], carriage_pivot)
+
     RIG_STEPS[key] = {
         'side': side, 'n': n, 'row': 0 if side == 'A' else 1, 'sign': sign,
-        'bay': bay, 'cx': cx, 'ysurf': ysurf, 'name': pivot.name, 'pivot': pivot,
-        'parts': parts, 'travel_mm': 360.0,
+        'bay': bay, 'cx': cx, 'ysurf': ysurf, 'name': carriage_pivot.name, 'pivot': carriage_pivot,
+        'ladder_pivot': ladder_pivot, 'ladder_name': ladder_pivot.name,
+        'parts': carriage_parts, 'ladder_parts': ladder_parts,
+        'travel_mm': 600.0, 'drop_mm': DROP_MM, 'out_shift_mm': OUT_SHIFT_MM,
     }
-    RIG_NODES.append(pivot)
+    RIG_NODES.extend([carriage_pivot, ladder_pivot])
 
 
 for bay in range(4):
@@ -818,9 +873,9 @@ for i, ly in enumerate((95.0, 1905.0), 1):
 
 
 # ============================================================================ export only the model objects
-# Merge for an efficient web draw graph: keep the 16 animated pivots intact, but collapse
-# their children into one multi-material mesh per door / per stair. Static geometry becomes
-# one further mesh. The master goes from ~700 separate nodes to 17 meshes + 16 pivots.
+# Merge for an efficient web draw graph: keep the 24 animated pivots intact, but collapse
+# children into one multi-material mesh per door / carriage / hanging ladder. Static geometry
+# becomes one further mesh: 25 meshes + 24 pivots in total.
 def join_group(name, objs):
     if len(objs) == 1:
         objs[0].name = name
@@ -844,6 +899,7 @@ for _info in RIG_DOORS.values():
     _animated_names.update(o.name for o in _info['parts'])
 for _info in RIG_STEPS.values():
     _animated_names.update(o.name for o in _info['parts'])
+    _animated_names.update(o.name for o in _info['ladder_parts'])
 _static_parts = [o for o in MODEL_OBJS if o.name not in _animated_names]
 _final_meshes = [join_group('PW_AQUA08_static_body', _static_parts)]
 for _key, _info in RIG_DOORS.items():
@@ -854,6 +910,9 @@ for _key, _info in RIG_STEPS.items():
     _joined = join_group(f'PW_stepset_{_key}', _info['parts'])
     _info['parts'] = [_joined]
     _final_meshes.append(_joined)
+    _joined_ladder = join_group(f'PW_ladder_{_key}', _info['ladder_parts'])
+    _info['ladder_parts'] = [_joined_ladder]
+    _final_meshes.append(_joined_ladder)
 MODEL_OBJS[:] = [o for o in _final_meshes if o is not None and o.name in bpy.data.objects]
 
 RIG_NODES[:] = [o for o in RIG_NODES if o is not None and o.name in bpy.data.objects]
@@ -870,7 +929,7 @@ scene['asset_name'] = 'AQUA 08 — toilet trailer TP-4208, website exterior visu
 scene['nominal_body_mm'] = '4000 x 2000 x 3000'
 scene['nominal_overall_length_mm'] = '5220'
 scene['note'] = 'Artistic exterior visualisation based on technical proposal TP-4208. Not for manufacturing.'
-scene['interactivity'] = 'RIG_door_* pivots rotate about local vertical axis; RIG_steps_* slide outwards. Frontend drives hinges and steps.'
+scene['interactivity'] = 'RIG_door_* rotate about local vertical axis; RIG_steps_* sliding carriages translate outward; nested RIG_ladder_* pivots fold the perforated steel ladders. Frontend drives everything.'
 
 export_kwargs = dict(
     filepath=str(OUT), export_format='GLB', use_selection=True, export_apply=True, export_yup=True,
